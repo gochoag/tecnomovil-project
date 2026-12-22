@@ -1,4 +1,5 @@
-version: "3"
+# Task exige esta versión o una posterior. El CI usa la misma.
+version: "3.55.0"
 
 vars:
   COMPOSE: docker compose -f deploy/deploy-dev/compose.yml
@@ -7,6 +8,7 @@ vars:
   SQLC: go run github.com/sqlc-dev/sqlc/cmd/sqlc@v1.31.1
   ATLAS_VERSION: v1.4.7
   ATLAS: .bin/atlas-{{.ATLAS_VERSION}}{{exeExt}}
+  LEFTHOOK: github.com/evilmartians/lefthook/v2@v2.3.3
   # Base del PostgreSQL de Docker. Para la de tu equipo, añade DOTENV=backend/.env a la tarea.
   DOTENV: '{{.DOTENV | default "deploy/deploy-dev/.env"}}'
 
@@ -15,8 +17,16 @@ tasks:
     silent: true
     cmd: task --list
 
+  doctor:
+    desc: "Revisa herramientas, versiones, Docker, .env y hooks de tu equipo. No instala nada"
+    dir: backend
+    preconditions:
+      - sh: command -v go
+        msg: "Falta Go. Instálalo (docs/inicio.md, sección 1) y repite task doctor"
+    cmd: go run ./cmd/doctor ..
+
   setup:
-    desc: "Primera vez: crea los .env que falten e instala las dependencias"
+    desc: "Primera vez: crea los .env que falten e instala las dependencias y los hooks de git"
     cmds:
       - test -f backend/.env || cp backend/.env.example backend/.env
       - test -f deploy/deploy-dev/.env || cp deploy/deploy-dev/.env.example deploy/deploy-dev/.env
@@ -24,12 +34,19 @@ tasks:
 
   setup:deps:
     internal: true
-    deps: [atlas:install, setup:backend, setup:web, setup:pos]
+    deps: [atlas:install, setup:backend, setup:hooks, setup:web, setup:pos]
 
   setup:backend:
     internal: true
     dir: backend
     cmd: go mod download
+
+  setup:hooks:
+    internal: true
+    dir: backend
+    cmds:
+      - GOBIN="{{.ROOT_DIR}}/backend/.bin" CGO_ENABLED=0 go install {{.LEFTHOOK}}
+      - .bin/lefthook{{exeExt}} install
 
   setup:web:
     internal: true
@@ -80,6 +97,30 @@ tasks:
     dir: pos
     interactive: true
     cmd: flutter run {{.CLI_ARGS}}
+
+  mock:
+    desc: "Mocks de design/: vista completa (http://localhost:4500) y varias pantallas (http://localhost:4501)"
+    cmds:
+      - mkdir -p design/web design/pos
+      # Sin SSR, como la web.
+      - cp web/src/routes/+layout.ts design/+layout.ts
+      - task: mock:run
+
+  mock:run:
+    internal: true
+    deps: [mock:full, mock:screens]
+
+  mock:full:
+    internal: true
+    dir: web
+    env:
+      API_URL: http://localhost:4500/api
+    cmd: node node_modules/vite/bin/vite.js dev --config mock/full.config.ts
+
+  mock:screens:
+    internal: true
+    dir: web
+    cmd: node node_modules/vite/bin/vite.js dev mock --port 4501 --strictPort
 
   # 2. Desarrollo coordinado, con el PostgreSQL de Docker (deploy/deploy-dev/.env)
 

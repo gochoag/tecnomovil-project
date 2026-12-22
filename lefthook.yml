@@ -1,0 +1,36 @@
+# Lo instala task setup, con la versión fijada en Taskfile.yml.
+lefthook: backend/.bin/lefthook
+
+pre-commit:
+  jobs:
+    - name: gofmt
+      root: backend/
+      glob: "*.go"
+      run: gofmt -w {staged_files}
+      stage_fixed: true
+
+commit-msg:
+  jobs:
+    - name: conventional-commits
+      # Los merges llevan el mensaje de git. La ruta se pide a git: lefthook corta {1} en los espacios.
+      skip: [merge, rebase]
+      run: |
+        head -1 "$(git rev-parse --git-path COMMIT_EDITMSG)" | grep -qE '^(feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert)(\([a-z0-9-]+\))?!?: .+' || {
+          echo "El mensaje debe seguir Conventional Commits, por ejemplo: feat(sales): validar descuento"
+          exit 1
+        }
+
+pre-push:
+  parallel: true
+  jobs:
+    - name: backend
+      glob: ["backend/**", "deploy/deploy-dev/**", "Taskfile.yml"]
+      run: task check:backend
+
+    - name: web
+      glob: ["web/**", "Taskfile.yml"]
+      run: task check:web
+
+    - name: pos
+      glob: ["pos/**", "Taskfile.yml"]
+      run: task check:pos
