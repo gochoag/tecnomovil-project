@@ -111,6 +111,8 @@ Si sqlc devuelve `pgx.ErrNoRows` en **esta consulta**, el servicio devuelve `cat
 
 ### Ventas · Regla pura
 
+Este ejemplo ilustra la técnica con una regla inventada: la tienda no rebaja a mano, y sus ofertas, combos y redondeo están en el [modelo de datos](modelo-datos.md).
+
 Un teléfono cotizado en USD 250 recibe un descuento de USD 20. El límite ficticio para esta prueba es USD 20. Ventas recibe los tres importes en centavos de la misma moneda. El cajero solicita el descuento y el servidor resuelve el límite. El código probado se ejecuta sin base de datos.
 
 ```go
@@ -122,7 +124,7 @@ func NetMinor(price, discount, limit int64) (int64, error) {
 }
 ```
 
-`NetMinor(25000, 2000, 2000)` devuelve `23000`. Con `2001` centavos de descuento se obtiene `ErrDiscount`. El test de tabla también cubre descuentos negativos y líneas gratuitas. Estos límites ilustran la técnica. La política comercial definitiva y las reglas de redondeo siguen abiertas.
+`NetMinor(25000, 2000, 2000)` devuelve `23000`. Con `2001` centavos de descuento se obtiene `ErrDiscount`. El test de tabla también cubre descuentos negativos y líneas gratuitas.
 
 ### Pagos · Puerto del consumidor
 
@@ -138,7 +140,7 @@ El consumidor compara referencia, operación, moneda e importe con la intención
 
 ## 5. Cómo escribir un caso de uso transaccional
 
-Para la venta anterior, el punto de entrada HTTP y la sincronización autorizada delegan en el mismo coordinador. Cada vía valida sus requisitos. En desconexión total el alcance inicial permite efectivo con cupo.
+Para la venta anterior, el punto de entrada HTTP y la sincronización autorizada delegan en el mismo coordinador. Cada vía valida sus requisitos. En desconexión total se cobra solo en efectivo.
 
 1. **Antes del cobro**, autenticar, autorizar el recurso, validar el comando y conservar la identidad de la operación. La reserva y la intención de cobro se persisten en una transacción propia. Consultar al banco fuera de la transacción de venta y guardar la evidencia verificada.
 2. **Dentro de `Within`**, reclamar la clave idempotente y comprobar el alcance y la huella. Si la operación es nueva, validar permisos mutables, turno, cotización y reservas. Obtener cada servicio mediante `Bind(tx)` con el mismo `pgx.Tx`. Ventas calcula el neto, consume existencias, guarda líneas, aplica el pago y registra caja, auditoría, evento y resultado.
@@ -148,7 +150,6 @@ Para la venta anterior, el punto de entrada HTTP y la sincronización autorizada
 | Situación | Responsable de traducirla | Respuesta propuesta |
 |---|---|---|
 | Slug ya ocupado | Categorías | `409 category_slug_taken` |
-| Descuento fuera de política | Ventas | `422 invalid_discount` |
 | Última unidad ya agotada | Inventario | `409 insufficient_stock` |
 | ID repetido con otra carga | Operaciones | `409 operation_conflict` |
 | Acción sin permiso | Autorización | `403 forbidden` con ocultación de recursos fuera del alcance |
@@ -159,7 +160,7 @@ Los códigos son una propuesta para el contrato HTTP. Los módulos devuelven res
 
 ## 6. Cómo colaborar entre tres desarrolladores
 
-Ejemplo de una entrega que incorpora descuentos autorizados y pagos mixtos. La distribución es rotativa. Antes de dividir el trabajo, acordar una cotización, un comando, errores, evento y resultado esperado. Compartir el escenario USD 250 − 20 = 230, cubierto con 150 de transferencia y 80 de efectivo neto.
+Ejemplo ilustrativo de una entrega con descuentos y pagos mixtos. La distribución es rotativa. Antes de dividir el trabajo, acordar una cotización, un comando, errores, evento y resultado esperado. Compartir el escenario USD 250 − 20 = 230, cubierto con 150 de transferencia y 80 de efectivo neto.
 
 | Frente de trabajo | Entrega del cambio | Revisión cruzada |
 |---|---|---|

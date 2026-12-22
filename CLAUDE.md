@@ -8,7 +8,7 @@ Sistema para una tienda de celulares con varias sucursales: monorepo con backend
 
 | Vas a tocar | Lee | Y además |
 |---|---|---|
-| Una tabla, migración o consulta | `docs/convenciones-postgresql.md` | el propietario de la tabla, en `docs/arquitectura-interna-backend.md` §2 |
+| Una tabla, migración o consulta | el módulo en `docs/modelo-datos.md` y `docs/convenciones-postgresql.md` | el propietario de la tabla, en `docs/arquitectura-interna-backend.md` §2 |
 | Un módulo, servicio, ruta o error en Go | `docs/estandares-backend-go.md` | el módulo de ejemplo, `backend/internal/modules/branches` |
 | Venta, pago, caja, inventario, devolución o cualquier acción de varios módulos | `docs/arquitectura-interna-backend.md` §3 a §5 | `docs/estandares-backend-go.md` §5 |
 | Trabajador, eventos o proveedores externos | `docs/arquitectura-interna-backend.md` §6 | – |
@@ -44,7 +44,8 @@ Solo lista lo que ya existe. Quien crea una pieza compartida agrega su línea en
 | Variable de entorno obligatoria (Go) | `bootstrap.RequiredEnv` |
 | Usar un servicio dentro de la transacción del caso de uso (Go) | `Bind(tx)` del servicio, como `branches.Service.Bind` |
 | Registrar una ruta y su contrato OpenAPI (Go) | `httpapi.New`, con Huma |
-| Probar contra PostgreSQL sin dejar datos (Go) | transacción que se revierte, como en `backend/internal/modules/branches/service_test.go` |
+| Probar contra PostgreSQL sin dejar datos (Go) | `dbtest.Begin`, como en `backend/internal/modules/branches/service_test.go` |
+| Comprobar que la base rechaza algo (Go) | un caso más en `backend/schema/schema_test.go` |
 | Dirección de la API en la web | `API_URL` de `$app/env/public`; se declara en `web/src/env.ts` |
 | Dirección de la API en el POS | `apiUrl` de `pos/lib/main.dart` |
 
@@ -129,5 +130,6 @@ Los mocks usan los componentes reales de la web y los datos de la API local; nun
 - **Antes de abrir un PR, la rama trae lo último de `develop`**: Claude revisa con `git ls-remote origin develop` si GitHub avanzó y, si avanzó, los primeros comandos que da son `git fetch origin` y `git merge origin/develop`. Los conflictos se resuelven y se prueban en local antes del push. Si chocan dos migraciones, se rehace solo la que aún no se publicó.
 - **`task check` antes de cada PR**, sea una persona o una IA. lefthook lo corre al hacer `git push`, solo en la parte que cambió (no la revisa si en ella solo se borran archivos); no se salta con `--no-verify`.
 - **Los comandos llegan hasta el PR**: `git add`, `git commit`, `git push` y `gh pr create` completo, con `--base develop`, título y descripción. Antes, Claude comprueba con `gh auth status` que GitHub CLI esté instalado y con sesión; el ingreso con `gh auth login` lo hace la persona.
+- **Todo comando que Claude entrega se ejecuta con un clic en el chat**: cada uno en su propio bloque `powershell` y en una sola línea, porque el botón de ejecutar no aparece en los de varias. La descripción del PR nunca va dentro del comando: Claude la escribe antes en `.pr.md`, que git ignora, y el comando la lee con `--body-file .pr.md`.
 - **Commits, PR y comentarios sin firma de la IA**: describen solo el cambio. Nunca llevan `Co-Authored-By: Claude …`, `Generated with Claude Code` ni otra mención a Claude o a otra IA, aunque la herramienta lo sugiera.
 - Antes de proponer un commit, la persona debe haber probado el cambio en local: Claude le da los pasos para probarlo.

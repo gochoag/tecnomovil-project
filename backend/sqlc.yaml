@@ -9,6 +9,8 @@ sql:
         package: store
         out: internal/modules/branches/internal/store
         sql_package: pgx/v5
+        # Sin esto, cada módulo recibe los tipos de las tablas de todos.
+        omit_unused_structs: true
         overrides:
           - db_type: uuid
             go_type: github.com/google/uuid.UUID

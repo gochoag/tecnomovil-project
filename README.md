@@ -71,5 +71,5 @@ docs/      inicio, planes, arquitectura, estándares y convenciones
 
 - [Inicio](docs/inicio.md): preparar el equipo y forma de trabajo.
 - [Plan de implementación](docs/plan-implementacion.md) y [plan de verificación](docs/plan-verificacion.md).
-- [Arquitectura del backend](docs/arquitectura-interna-backend.md), [estándares de Go](docs/estandares-backend-go.md) y [convenciones de PostgreSQL](docs/convenciones-postgresql.md).
+- [Arquitectura del backend](docs/arquitectura-interna-backend.md), [estándares de Go](docs/estandares-backend-go.md), [convenciones de PostgreSQL](docs/convenciones-postgresql.md) y [modelo de datos](docs/modelo-datos.md).
 - [Despliegue en el VPS](deploy/deploy-produccion/README.md).

@@ -3,13 +3,3 @@
 //   sqlc v1.31.1
 
 package store
-
-import (
-	"github.com/google/uuid"
-)
-
-type Branch struct {
-	ID       int64
-	PublicID uuid.UUID
-	Name     string
-}

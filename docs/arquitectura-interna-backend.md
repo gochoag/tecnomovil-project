@@ -49,7 +49,6 @@ backend/
       checkout/                  confirmar venta y devolver
       shifts/                    cierre y conciliación
       receiving/                 recibir una compra
-      workshop/                  consumir repuestos y entregar
     modules/
       inventory/
         service.go               operaciones que los demás pueden solicitar
@@ -65,14 +64,14 @@ El adaptador HTTP transforma la petición en un comando tipado. El caso de uso d
 
 | Propietario | Responsabilidad y operaciones públicas ilustrativas |
 |---|---|
-| `identity`, `branches` | Empleados, permisos, dispositivos, sucursales, almacenes y terminales. Resolver alcance y autorizar una acción concreta. |
-| `catalog`, `customers` | Cotizar una variante con versión, componentes y descuentos. Resolver el cliente autorizado. Ventas conserva los datos históricos necesarios. |
-| `inventory` | Saldos por ubicación, unidad física, IMEI, cupos, reservas, movimientos y tránsitos. `Reserve`, `Consume`, `Receive`, `Quarantine`. |
+| `identity`, `branches` | `identity`: empleados, puestos y sesiones. `branches`: sucursales, ubicaciones de existencias y dispositivos. Resolver alcance y autorizar una acción concreta. |
+| `catalog`, `customers` | Cotizar una variante con su precio vigente, ofertas y combos. Resolver el cliente autorizado. Ventas conserva los datos históricos necesarios. |
+| `inventory` | Saldos por ubicación, unidad física, IMEI, reservas, movimientos, tránsitos y faltantes por revisar. `Reserve`, `Consume`, `Receive`, `Quarantine`. |
 | `purchasing` | Proveedores, pedidos, cantidades pendientes y recepciones documentadas. `AcceptReceipt`. |
 | `sales` | Cabecera, líneas, precio pactado y devoluciones contra líneas originales. `Record`, `AcceptReturn`. |
 | `payments` | Intenciones, confirmaciones, aplicaciones por método, conciliación y reversos. `Apply`, `RequestRefund`. |
 | `cash` | Turnos, arqueos y asientos de efectivo. `LockOpen`, `Post`, `Close`. |
-| `repairs`, `warranties` | Custodia, presupuesto, diagnóstico, cobertura y sustituciones. Un teléfono de cliente nunca aumenta la mercancía disponible. |
+| `warranties` | Diagnóstico, cobertura y sustituciones. Un teléfono de cliente nunca aumenta la mercancía disponible. |
 | `billing`, `media` | Estado fiscal y referencias al documento. Archivos, evidencia privada y derivados. Los procesadores de archivos quedan fuera de la transacción. |
 | `operations`, `sync` | Identidad de la operación, huella y resultado. Sobres recibidos, secuencias, cursores y revisión de discrepancias. |
 | `audit`, `outbox` | Evidencia del cambio y eventos para entrega posterior. El historial de auditoría se conserva aunque la entrega termine. |
@@ -89,7 +88,7 @@ En la confirmación de venta, Catálogo resuelve una cotización versionada, Ven
 **Contrato de ejecución**
 
 1. Antes de abrir la transacción, autenticar y validar la estructura, el tamaño y la versión. Resolver empleado, dispositivo y sucursal desde la sesión y la autorización comprobada. Comprobar acceso a la operación también en cada reenvío y consulta de estado, conforme a la [guía de autorización de OWASP](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html).
-2. Dentro, reclamar la clave de operación. Si ya existe, comprobar alcance y huella. Un duplicado válido devuelve el resultado original aunque el turno se haya cerrado después. Si es nueva, comprobar reglas mutables de acceso, turno, precios, cupos y pago con los bloqueos necesarios.
+2. Dentro, reclamar la clave de operación. Si ya existe, comprobar alcance y huella. Un duplicado válido devuelve el resultado original aunque el turno se haya cerrado después. Si es nueva, comprobar reglas mutables de acceso, turno, precios, existencias y pago con los bloqueos necesarios.
 3. Ejecutar las llamadas en serie. El contexto transmite cancelación y plazo. La transacción se pasa explícitamente al construir los servicios. Quedan prohibidos los `BEGIN` anidados, las consultas por otra conexión y las goroutines que compartan la transacción. Reutilizar funciones internas que acepten los servicios del flujo cuando se compongan casos.
 4. Persistir auditoría, eventos y resultado. Solo `Within` hace `COMMIT` al terminar correctamente. Ante error o pánico, intentar `ROLLBACK` con un plazo de limpieza independiente. El resultado se entrega al cliente únicamente tras confirmar. Los intentos fallidos que deban auditarse se registran aparte, con su estado real.
 5. Si se corta la conexión durante `COMMIT`, tratar el resultado como desconocido. Consultar por el ID original y, cuando proceda, repetir exactamente el comando. Mantener bloqueado el intento local y evitar un segundo cobro.
@@ -111,36 +110,36 @@ En la confirmación de venta, Catálogo resuelve una cotización versionada, Ven
 | Caja | Guardar 10 000 recibidos, 2 000 de vuelto y un asiento neto de +8 000. |
 | Auditoría, outbox y Operaciones | Conservar la evidencia, programar los efectos y guardar la respuesta estable con el identificador de venta. |
 
-**Si falla el último paso**, se revierten todos los cambios de la confirmación. La intención y la evidencia previa permanecen. Un conciliador busca periódicamente pagos confirmados pendientes de aplicación, incluso si la API se cayó antes de registrar una incidencia. El supervisor puede completar el mismo intento o autorizar la devolución por referencia. Un fallo de impresión tras el commit permite reimprimir la misma venta con auditoría.
+**Si falla el último paso**, se revierten todos los cambios de la confirmación. La intención y la evidencia previa permanecen. Un conciliador busca periódicamente pagos confirmados pendientes de aplicación, incluso si la API se cayó antes de registrar una incidencia. La dueña o el dueño puede completar el mismo intento o autorizar la devolución por referencia. Un fallo de impresión tras el commit permite reimprimir la misma venta con auditoría.
 
 ### Dos cajas y la última unidad
 
-Para stock por cantidad, el módulo ejecuta una escritura condicional. El ejemplo de producción incluye las reservas en línea aparte de los cupos offline. Validar cantidades positivas y agrupar líneas repetidas antes de actualizar.
+Para stock por cantidad, el módulo ejecuta una escritura condicional. Lo reservado no se vende. Validar cantidades positivas y agrupar líneas repetidas antes de actualizar.
 
 ```sql
 UPDATE inventory_balances
 SET on_hand = on_hand - $3
 WHERE location_id = $1 AND product_variant_id = $2
   AND $3 > 0
-  AND on_hand - offline_allocated - online_reserved >= $3
+  AND on_hand - reserved >= $3
 RETURNING on_hand;
 ```
 
-Con [Read Committed de PostgreSQL 17](https://www.postgresql.org/docs/17/transaction-iso.html), si otra caja modifica esa fila, la escritura espera y vuelve a evaluar la condición sobre la versión actualizada. Cero filas significa que la venta no puede consumir ese saldo. Una venta que usa una reserva propia consume a la vez el físico y su reserva, con comprobación del propietario. Para un teléfono con dos IMEI la unidad física es única. Verificar estado, ubicación y asignación en la misma escritura.
+Con [Read Committed de PostgreSQL 17](https://www.postgresql.org/docs/17/transaction-iso.html), si otra caja modifica esa fila, la escritura espera y vuelve a evaluar la condición sobre la versión actualizada. Cero filas significa que la venta no puede consumir ese saldo. Una venta que usa una reserva propia consume a la vez el físico y su reserva, con comprobación del propietario. Para un teléfono con dos IMEI la unidad física es única. Verificar estado y ubicación en la misma escritura.
 
 ### Devolver una compra
 
 Una devolución lleva su propio ID de operación. Ventas bloquea las líneas originales, verifica que la cantidad acumulada no exceda la vendida y registra el vínculo. Para un accesorio revendible de USD 30 pagado en efectivo, Inventario registra +1, Pagos registra −3 000 y Caja registra −3 000 en el turno autorizado actual. La venta original permanece intacta.
 
-Un teléfono abierto pasa a inspección antes de volver a estar disponible. Para un reembolso externo, guardar solicitud y trabajo pendiente, comprobar la respuesta por referencia y confirmar el resultado en otra transacción. En un pago mixto limitar la devolución por método a lo efectivamente aplicado y aún no devuelto. La parte bancaria nunca genera una salida de efectivo automática. Solicitar la corrección fiscal correspondiente mediante un trabajo trazable.
+Un accesorio devuelto pasa a inspección antes de volver a estar disponible. Un celular no se devuelve: con falla de fábrica se recibe por garantía y se envía al fabricante. Para un reembolso externo, guardar solicitud y trabajo pendiente, comprobar la respuesta por referencia y confirmar el resultado en otra transacción. En un pago mixto limitar la devolución por método a lo efectivamente aplicado y aún no devuelto. La parte bancaria nunca genera una salida de efectivo automática. Solicitar la corrección fiscal correspondiente mediante un trabajo trazable.
 
 ### Vender una mica offline y cerrar el turno
 
-1. La terminal tiene una unidad asignada a USD 5. En una transacción local guarda venta, consumo del cupo, efectivo, secuencia 41 y mensaje pendiente. En desconexión total, el alcance inicial es efectivo con cupo y reglas vigentes.
-2. `sync` valida el sobre, la identidad del dispositivo y la evidencia del momento de venta. Entrega a `checkout` el mismo comando de negocio con su asignación y precio pactado. La misma asignación puede consumirse también en línea. El transporte no determina el origen del saldo.
-3. El servidor procesa cada operación del lote en su propia transacción. Verifica duplicados antes de avanzar, bloquea el progreso por dispositivo y turno y exige la secuencia siguiente. Si falta la 40, conserva la 41 pendiente y solicita la 40. Si corresponde, descuenta físico y cupo juntos, registra venta y caja y avanza el progreso con el resultado.
+1. La terminal conoce las existencias y el precio de su sucursal, USD 5, desde su última descarga. En una transacción local guarda venta, efectivo, secuencia 41 y mensaje pendiente. En desconexión total se cobra solo en efectivo. No hay cupo por dispositivo ni tope: la terminal avisa cuánto falta por enviar.
+2. `sync` valida el sobre, la identidad del dispositivo y la evidencia del momento de venta. Entrega a `checkout` el mismo comando de negocio con su precio pactado. Cada dispositivo envía lo suyo directo al servidor.
+3. El servidor procesa cada operación del lote en su propia transacción. Verifica duplicados antes de avanzar, bloquea el progreso del dispositivo y exige la secuencia siguiente. Si falta la 40, conserva la 41 pendiente y solicita la 40. Si corresponde, descuenta las existencias, registra venta y caja y avanza el progreso con el resultado. Si no alcanzan porque otro dispositivo vendió la misma unidad, la venta y su dinero se guardan igual, el saldo no baja de cero y el faltante queda en `inventory_discrepancies` para revisar el conteo.
 4. Si se pierde la respuesta, el reenvío devuelve la misma venta. El POS aplica cambios y cursor juntos y sustituye el efecto provisional por el confirmado. La publicación para descarga asigna posiciones después del commit para evitar saltarse cambios.
-5. Un cierre provisional declara la última secuencia. El cierre definitivo bloquea el turno para actualización, exige que no falten operaciones y concilia el efectivo. Los casos dudosos, dispositivos revocados y operaciones tardías pasan a revisión con su evidencia. Un turno cerrado se corrige mediante ajustes vinculados. El vencimiento de un permiso por sí solo no libera mercancía.
+5. Un cierre provisional declara la última secuencia. El cierre definitivo bloquea el turno para actualización, exige que no falten operaciones y concilia el efectivo. Los casos dudosos y los dispositivos revocados pasan a revisión con su evidencia. Una venta que llega tarde se anota en su turno aunque esté cerrado: lo contado y lo esperado al cerrar no cambian.
 
 ### Otros procesos
 
@@ -148,20 +147,19 @@ Un teléfono abierto pasa a inspección antes de volver a estar disponible. Para
 |---|---|---|
 | Compra parcial de 10 baterías | Compras acepta 6 contra el comprobante e Inventario recibe 6. Un duplicado no aumenta el saldo. | Recibir las 4 pendientes con otra recepción. |
 | Traslado entre sucursales | Despachar retira del origen y deja en tránsito. | Recibir acredita solo las unidades aceptadas y documenta diferencias. |
-| Reparación | Al aprobar, reservar el repuesto. Al instalar, una nueva transacción une consumo y trabajo realizado. | Si se rechaza antes de instalar, liberar reserva y documentar entrega del equipo en custodia. |
 | Garantía | Validar línea y unidad, registrar diagnóstico y vincular la sustitución al equipo original. | Notificar al cliente y generar documentos tras confirmar. |
 
 ## 5. Concurrencia, índices y reintentos
 
-**Orden de acceso compartido.** Reclamo de operación → progreso de sincronización cuando aplique → turno → documento original → asignaciones o reservas → saldos y unidades → evidencia de pago → asientos y eventos. Ordenar cada conjunto por claves estables, por ejemplo ubicación, SKU y unidad. Un cierre que necesite progreso y turno sigue el mismo orden. La venta usa `FOR SHARE` en el turno y el cierre `FOR UPDATE` antes de leer los totales en la siguiente sentencia. Así se coordina el [bloqueo de filas](https://www.postgresql.org/docs/17/explicit-locking.html) sin mantener el turno bloqueado durante el conteo humano.
+**Orden de acceso compartido.** Reclamo de operación → progreso de sincronización cuando aplique → turno → documento original → reservas → saldos y unidades → evidencia de pago → asientos y eventos. Ordenar cada conjunto por claves estables, por ejemplo ubicación, SKU y unidad. Un cierre que necesite progreso y turno sigue el mismo orden. La venta usa `FOR SHARE` en el turno y el cierre `FOR UPDATE` antes de leer los totales en la siguiente sentencia. Así se coordina el [bloqueo de filas](https://www.postgresql.org/docs/17/explicit-locking.html) sin mantener el turno bloqueado durante el conteo humano.
 
 Usar `Read Committed` con restricciones, escrituras condicionales y bloqueos concretos. Para reglas entre varias filas sin una fila común que bloquear, diseñar una fila de control o evaluar `Serializable` con pruebas de conflicto. En `40001` o `40P01`, permitir inicialmente dos reintentos adicionales con espera aleatoria y plazo global, repitiendo la [transacción completa](https://www.postgresql.org/docs/17/mvcc-serialization-failure-handling.html) con la misma identidad. No repetir automáticamente cobros externos ni errores de negocio.
 
 | Acceso o garantía | Diseño inicial para las migraciones |
 |---|---|
-| Reenvío y colisión | `UNIQUE(operation_id)` y `UNIQUE(device_id, shift_id, sequence)` para comandos secuenciados. Huella del contenido canónico versionado, sin campos de transporte. |
-| Venta de inventario | PK `(location_id, product_variant_id)`, cantidades no negativas, reservas más cupos dentro del físico. Unicidad del IMEI y un índice único parcial por unidad con asignación activa. |
-| Turnos y arqueo | Índice único parcial por terminal para turno abierto. Asientos por `(shift_id, id)` y origen de asiento único por efecto. |
+| Reenvío y colisión | `UNIQUE(operation_id)` y `UNIQUE(device_id, sequence)` para comandos secuenciados. Huella del contenido canónico versionado, sin campos de transporte. |
+| Venta de inventario | PK `(location_id, product_variant_id)`, cantidades no negativas, reservas dentro del físico. Unicidad del IMEI y un índice único parcial por unidad con reserva activa. |
+| Turnos y arqueo | Índice único parcial por cajón para turno abierto. Asientos por `(cash_shift_id, id)` y origen de asiento único por efecto. |
 | Pagos y devoluciones | Referencia única por proveedor y cuenta. Índices por venta, línea original y operación. Una devolución parcial requiere controlar el acumulado bajo bloqueo. |
 | Historial | Ventas por `(branch_id, occurred_at DESC, id DESC)`, líneas y pagos por `sale_id`. Paginar por cursor, agregar cada relación antes del JOIN. |
 | Trabajos | Clave única de efecto, índice parcial de pendientes por `(next_attempt_at, id)` y otro de reservas vencidas. |
