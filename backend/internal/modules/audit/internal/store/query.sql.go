@@ -12,28 +12,34 @@ import (
 )
 
 const insertEntry = `-- name: InsertEntry :exec
-INSERT INTO audit_log (employee_id, action, entity_type, entity_public_id, outcome, reason, correlation_id)
-VALUES ($1, $2, $3, $4, $5, $6, $7)
+INSERT INTO audit_log (employee_id, device_id, branch_id, action, entity_type, entity_public_id, outcome, reason, changes, correlation_id)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
 `
 
 type InsertEntryParams struct {
 	EmployeeID     *int64
+	DeviceID       *int64
+	BranchID       *int64
 	Action         string
 	EntityType     string
 	EntityPublicID *uuid.UUID
 	Outcome        string
 	Reason         *string
+	Changes        []byte
 	CorrelationID  *uuid.UUID
 }
 
 func (q *Queries) InsertEntry(ctx context.Context, arg InsertEntryParams) error {
 	_, err := q.db.Exec(ctx, insertEntry,
 		arg.EmployeeID,
+		arg.DeviceID,
+		arg.BranchID,
 		arg.Action,
 		arg.EntityType,
 		arg.EntityPublicID,
 		arg.Outcome,
 		arg.Reason,
+		arg.Changes,
 		arg.CorrelationID,
 	)
 	return err

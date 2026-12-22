@@ -3,3 +3,21 @@
 //   sqlc v1.31.1
 
 package store
+
+import (
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgtype"
+)
+
+type Device struct {
+	ID             int64
+	PublicID       uuid.UUID
+	BranchID       int64
+	Code           string
+	Name           string
+	Platform       string
+	Status         string
+	CredentialHash []byte
+	LastSeenAt     pgtype.Timestamptz
+	CreatedAt      pgtype.Timestamptz
+}

@@ -35,27 +35,34 @@ La dueña o el dueño puede todo en todas las sucursales. Las demás personas ti
 |---|---|---|
 | Quién ingresa | Todos, cada uno a lo de sus sucursales | Quien trabaja en la sucursal del equipo |
 | Con qué | Usuario y clave | Usuario y clave en un equipo autorizado. Después, el PIN |
-| Cuánto dura | 7 días, aunque no se use | 12 horas. No se bloquea por inactividad |
+| Cuánto dura | 7 días, aunque no se use | 12 horas desde la clave. No se bloquea por inactividad |
+| Para qué | Todo, según su puesto | Vender y cobrar. Las sucursales y los equipos se administran solo en la web |
 
-- **PIN**: 4 números, sin repetir uno solo ni ponerlos en orden. Sirve para cambiar de persona en el POS, si esa persona ya ingresó con su clave en ese equipo en las últimas 12 horas. No sirve en la web ni en un equipo sin autorizar.
+- **PIN**: 4 números, sin repetir uno solo ni ponerlos en orden. Sirve para cambiar de persona en el POS, si esa persona ya ingresó con su clave en ese equipo en las últimas 12 horas. No sirve en la web ni en un equipo sin autorizar, y no alarga esas 12 horas.
+- **Dejar el puesto no es cerrar sesión**: si Ana le deja la caja a Luis, vuelve con su PIN. Si cierra su sesión, vuelve con su clave.
+- **La sesión del POS deja de servir antes** si bloquean el equipo, y también mientras la sucursal esté desactivada o la persona no trabaje en ella.
 - **Huella en Android**: reemplaza al PIN. El celular guarda el PIN cifrado y la huella lo libera. La huella no sale del teléfono y el servidor no cambia.
 - **En la web** la sesión va en una cookie `HttpOnly`, `Secure` y `SameSite=Strict`. La web y la API deben compartir dominio, como `tienda.com` y `api.tienda.com`. Un cambio pedido desde otro sitio se rechaza.
+- **En el POS** va en la cabecera `Authorization`. Administrar desde ahí se rechaza: si la dueña deja su sesión abierta en la caja, bastaría un PIN de 4 números para autorizar un equipo.
 - **Todas se guardan en el servidor** y se pueden cerrar desde ahí. La base guarda la huella del token, nunca el token.
 
 ## 3. Claves
 
 - **Largo**: de 10 a 128 caracteres, sin exigir símbolos. La base guarda su huella Argon2id.
 - **Cinco fallos seguidos** bloquean la clave 15 minutos. El PIN tiene su propio contador: quien prueba claves desde la web no bloquea a nadie en la caja. Una sesión ya abierta sigue sirviendo.
-- **Ingresar con datos incorrectos, un usuario que no existe o una cuenta bloqueada responde lo mismo.** La pantalla debe avisar siempre de la espera de 15 minutos.
+- **Ingresar con datos incorrectos, un usuario que no existe o una cuenta bloqueada responde lo mismo.** Un PIN incorrecto y uno bloqueado, también. La pantalla debe avisar siempre de la espera de 15 minutos.
 - **Clave olvidada**, por dos vías: la dueña o el dueño da una clave temporal, o la persona pide un enlace a su correo.
 - **Clave temporal**: vence en 24 horas, cierra las sesiones abiertas y obliga a poner una propia antes de hacer otra cosa.
 - **Cambiar la clave** cierra las demás sesiones de esa persona. Cambiar el PIN también pide la clave.
 
 ## 4. Equipos
 
-- Quien estrena un equipo ingresa en el POS con su clave y el equipo queda en espera. Lo autoriza solo la dueña o el dueño.
+- Quien estrena un equipo ingresa en el POS con su clave y el equipo queda en espera. Lo autoriza solo la dueña o el dueño, que ahí elige su sucursal.
+- Cada equipo recibe un código, P1, P2, P3…, que será el prefijo de sus recibos. No se reutiliza aunque el equipo se bloquee.
 - Bloquear un equipo cierra sus sesiones al instante. No vuelve a servir: si aparece, se autoriza como nuevo.
-- Quien trabaja en dos sucursales puede cambiar de local su celular. Una PC solo la mueve la dueña o el dueño.
+- Quien trabaja en dos sucursales puede cambiar de local, desde el POS, el celular que está usando. Una PC solo la mueve la dueña o el dueño, desde la web.
+- Quien tiene una clave temporal pone primero la suya, y después estrena un equipo.
+- En una sucursal desactivada no ingresa nadie. Por ahora se desactiva sin mirar si tiene la caja abierta o existencias: esa comprobación llega con los módulos de caja e inventario.
 
 ## 5. Comandos del servidor
 
@@ -68,14 +75,14 @@ En desarrollo, `task admin -- create-jefa`. En el VPS, dentro del contenedor `ap
 
 ## 6. Auditoría
 
-Ingresar, cerrar sesión, cambiar clave o PIN y los comandos del servidor quedan en `audit_log`, en la misma transacción que el cambio. También los rechazos por clave incorrecta de una persona activa. Los intentos contra un usuario bloqueado o que no existe no se anotan: desde fuera se podría llenar el historial.
+Ingresar, cambiar de persona, cerrar sesión, cambiar clave o PIN, los cambios de sucursales y equipos y los comandos del servidor quedan en `audit_log`, en la misma transacción que el cambio. También los rechazos por falta de permiso, aunque solo se quisiera ver una lista, y por clave o PIN incorrectos de una persona activa. Los intentos contra un usuario bloqueado o que no existe no se anotan: desde fuera se podría llenar el historial.
 
 ## 7. Estado
 
 | Entrega | Contenido | Estado |
 |---|---|---|
 | 1 | Ingreso en la web, clave, PIN, bloqueo y comandos del servidor | Programada |
-| 2 | Sucursales, equipos, ingreso en el POS y cambio de persona con PIN | Pendiente |
+| 2 | Sucursales, equipos, ingreso en el POS y cambio de persona con PIN. Sin pantallas | Programada |
 | 3 | Personas, puestos, permisos y cierre de sesiones de otros | Pendiente |
 | 4 | Enlace al correo. Falta elegir el servicio de envío | Pendiente |
 

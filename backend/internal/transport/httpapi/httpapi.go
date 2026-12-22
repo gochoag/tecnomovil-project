@@ -39,9 +39,13 @@ func New(db Pinger, svc *access.Service, webOrigin string) http.Handler {
 	config := huma.DefaultConfig("Tecnomóvil API", "0.1.0")
 	config.Components.SecuritySchemes = map[string]*huma.SecurityScheme{
 		sessionCookie: {Type: "apiKey", In: "cookie", Name: sessionCookie},
+		posToken:      {Type: "http", Scheme: "bearer"},
 	}
 	api := humago.New(mux, config)
 	registerSession(api, svc, webOrigin)
+	registerPOS(api, svc)
+	registerBranches(api, svc)
+	registerDevices(api, svc)
 
 	huma.Get(api, "/ready", func(ctx context.Context, _ *struct{}) (*readyOutput, error) {
 		ctx, cancel := context.WithTimeout(ctx, 2*time.Second)

@@ -2,7 +2,6 @@ package identity
 
 import (
 	"context"
-	"encoding/base64"
 	"errors"
 	"strings"
 	"sync"
@@ -12,7 +11,6 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
-	"golang.org/x/crypto/argon2"
 
 	"github.com/gochoag/tecnomovil-project/backend/internal/platform/dbtest"
 )
@@ -24,26 +22,22 @@ const (
 
 type fixture struct {
 	*Service
-	t   *testing.T
-	tx  pgx.Tx
-	ana int64
+	t           *testing.T
+	tx          pgx.Tx
+	ana         int64
+	pc, celular int64
 }
 
 func setup(t *testing.T) fixture {
 	t.Helper()
 	tx := dbtest.Begin(t)
 	f := fixture{Service: New(nil).Bind(tx), t: t, tx: tx}
-	f.scan(&f.ana, "INSERT INTO employees (full_name, username, password_hash) VALUES ('Ana', $1, $2) RETURNING id", anaUser, hashOf(t, anaPassword))
+	f.scan(&f.ana, "INSERT INTO employees (full_name, username, password_hash) VALUES ('Ana', $1, $2) RETURNING id", anaUser, dbtest.SecretHash(anaPassword))
+	f.exec("INSERT INTO branches (name) VALUES ('Prueba Identidad')")
+	const newDevice = "INSERT INTO devices (branch_id, code, name, platform) SELECT id, $1, 'Prueba', $2 FROM branches WHERE name = 'Prueba Identidad' RETURNING id"
+	f.scan(&f.pc, newDevice, "ZZI1", "windows")
+	f.scan(&f.celular, newDevice, "ZZI2", "android")
 	return f
-}
-
-func hashOf(t *testing.T, password string) string {
-	t.Helper()
-	hash, err := HashPassword(t.Context(), password)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return string(hash)
 }
 
 func (f fixture) exec(sql string, args ...any) {
@@ -143,7 +137,14 @@ func TestNewSecrets(t *testing.T) {
 
 func TestHash(t *testing.T) {
 	ctx := t.Context()
-	first, second := Hash(hashOf(t, anaPassword)), Hash(hashOf(t, anaPassword))
+	first, err := HashPassword(ctx, anaPassword)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := HashPassword(ctx, anaPassword)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if first == second {
 		t.Error("la misma clave dio dos veces la misma huella: falta la sal")
 	}
@@ -151,9 +152,7 @@ func TestHash(t *testing.T) {
 		t.Errorf("huella = %q, se esperaban los parámetros de OWASP", first)
 	}
 	// Una huella guardada con parámetros anteriores sigue sirviendo.
-	b64 := base64.RawStdEncoding.EncodeToString
-	salt := []byte("0123456789abcdef")
-	old := Hash("$argon2id$v=19$m=64,t=1,p=2$" + b64(salt) + "$" + b64(argon2.IDKey([]byte(anaPassword), salt, 1, 64, 2, 32)))
+	old := Hash(dbtest.SecretHash(anaPassword))
 
 	for name, hash := range map[string]Hash{"actual": first, "con otros parámetros": old} {
 		if ok, err := hash.matches(ctx, anaPassword); err != nil || !ok {
@@ -231,22 +230,45 @@ func attemptUses(t *testing.T) map[string]func(fixture, Attempt) error {
 			_, err := f.OpenWebSession(t.Context(), a)
 			return err
 		},
-		"cambiar clave": func(f fixture, a Attempt) error { return f.ChangePassword(t.Context(), a, Session{}, "nueva") },
-		"cambiar PIN":   func(f fixture, a Attempt) error { return f.ChangePIN(t.Context(), a, "nuevo") },
+		"abrir sesión en el POS": func(f fixture, a Attempt) error {
+			_, err := f.OpenDeviceSession(t.Context(), a, f.pc)
+			return err
+		},
+		"aceptar la clave": func(f fixture, a Attempt) error { return f.AcceptPassword(t.Context(), a) },
+		"cambiar clave":    func(f fixture, a Attempt) error { return f.ChangePassword(t.Context(), a, Session{}, "nueva") },
+		"cambiar PIN":      func(f fixture, a Attempt) error { return f.ChangePIN(t.Context(), a, "nuevo") },
 	}
 }
 
 func TestLockoutUnderConcurrency(t *testing.T) {
 	pool := dbtest.Pool(t)
-	username := "prueba." + uuid.NewString()[:8]
-	if _, err := pool.Exec(t.Context(), "INSERT INTO employees (full_name, username, password_hash) VALUES ('Ana', $1, $2)", username, hashOf(t, anaPassword)); err != nil {
-		t.Fatal(err)
+	name := "prueba." + uuid.NewString()[:8]
+	// Con una sesión en un equipo, para probar también el PIN.
+	for _, sql := range []string{
+		"INSERT INTO employees (full_name, username, password_hash, pin_hash) VALUES ('Ana', $1, $2, $2)",
+		"INSERT INTO branches (name) SELECT $1 WHERE $2 <> ''",
+		"INSERT INTO devices (branch_id, code, name, platform) SELECT id, 'Z' || upper(right($1, 5)), $1, 'windows' FROM branches WHERE name = $1 AND $2 <> ''",
+		`INSERT INTO sessions (token_hash, employee_id, device_id, expires_at)
+			SELECT sha256(convert_to($1, 'UTF8')), e.id, d.id, now() + interval '1 hour' FROM employees e, devices d WHERE e.username = $1 AND d.name = $1 AND $2 <> ''`,
+	} {
+		if tag, err := pool.Exec(t.Context(), sql, name, dbtest.SecretHash(anaPassword)); err != nil || tag.RowsAffected() != 1 {
+			t.Fatalf("%s: %v, %v", sql, tag, err)
+		}
 	}
 	t.Cleanup(func() {
-		if _, err := pool.Exec(context.Background(), "DELETE FROM employees WHERE username = $1", username); err != nil {
-			t.Error(err)
+		for _, sql := range []string{
+			"DELETE FROM sessions WHERE employee_id = (SELECT id FROM employees WHERE username = $1)",
+			"DELETE FROM employees WHERE username = $1", "DELETE FROM devices WHERE name = $1", "DELETE FROM branches WHERE name = $1",
+		} {
+			if _, err := pool.Exec(context.Background(), sql, name); err != nil {
+				t.Error(err)
+			}
 		}
 	})
+	var device int64
+	if err := pool.QueryRow(t.Context(), "SELECT id FROM devices WHERE name = $1", name).Scan(&device); err != nil {
+		t.Fatal(err)
+	}
 
 	// Con las conexiones ya abiertas. Si no, la primera atiende casi todo en serie mientras las demás conectan.
 	var wg sync.WaitGroup
@@ -266,26 +288,38 @@ func TestLockoutUnderConcurrency(t *testing.T) {
 		}
 	}
 
-	const attempts = 20
-	results := make(chan error, attempts)
-	for range attempts {
-		wg.Go(func() {
-			_, err := New(pool).CheckPassword(t.Context(), username, "otra-clave")
-			results <- err
-		})
-	}
-	wg.Wait()
-	close(results)
-	checked := 0
-	for err := range results {
-		if errors.Is(err, ErrWrongPassword) {
-			checked++
-		} else if !errors.Is(err, ErrNoAttempts) {
-			t.Error(err)
+	for _, tt := range []struct {
+		name  string
+		wrong error
+		check func() error
+	}{
+		{"clave", ErrWrongPassword, func() error {
+			_, err := New(pool).CheckPassword(t.Context(), name, "otra-clave")
+			return err
+		}},
+		{"PIN", ErrWrongPIN, func() error {
+			_, err := New(pool).CheckPIN(t.Context(), device, name, "1470")
+			return err
+		}},
+	} {
+		const attempts = 20
+		results := make(chan error, attempts)
+		for range attempts {
+			wg.Go(func() { results <- tt.check() })
 		}
-	}
-	if checked != 5 {
-		t.Errorf("se comprobaron %d claves a la vez, se esperaban 5", checked)
+		wg.Wait()
+		close(results)
+		checked := 0
+		for err := range results {
+			if errors.Is(err, tt.wrong) {
+				checked++
+			} else if !errors.Is(err, ErrNoAttempts) {
+				t.Errorf("%s: %v", tt.name, err)
+			}
+		}
+		if checked != 5 {
+			t.Errorf("%s: se comprobaron %d a la vez, se esperaban 5", tt.name, checked)
+		}
 	}
 }
 
@@ -320,7 +354,7 @@ func TestHashingIsLimited(t *testing.T) {
 
 func TestCheckPasswordWho(t *testing.T) {
 	f := setup(t)
-	f.exec("INSERT INTO employees (full_name, username, password_hash, is_active) VALUES ('Luis', 'prueba.luis', $1, false)", hashOf(t, anaPassword))
+	f.exec("INSERT INTO employees (full_name, username, password_hash, is_active) VALUES ('Luis', 'prueba.luis', $1, false)", dbtest.SecretHash(anaPassword))
 	for _, tt := range []struct {
 		name, username string
 		want           error
@@ -399,9 +433,7 @@ func TestWebSession(t *testing.T) {
 		{"vencida", "UPDATE sessions SET created_at = now() - interval '7 days', expires_at = now() WHERE id = $1"},
 		{"cerrada", "UPDATE sessions SET revoked_at = now() WHERE id = $1"},
 		{"de una persona dada de baja", "UPDATE employees SET is_active = false WHERE id = (SELECT employee_id FROM sessions WHERE id = $1)"},
-		{"de un equipo del POS", `WITH b AS (INSERT INTO branches (name) VALUES ('Prueba POS') RETURNING id),
-			d AS (INSERT INTO devices (branch_id, code, name, platform) SELECT id, 'ZZT9', 'PC', 'windows' FROM b RETURNING id)
-			UPDATE sessions SET device_id = (SELECT id FROM d) WHERE id = $1`},
+		{"de un equipo del POS", "UPDATE sessions SET device_id = (SELECT id FROM devices WHERE code = 'ZZI1') WHERE id = $1"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			sp, err := f.tx.Begin(t.Context())
@@ -485,7 +517,7 @@ func TestTemporaryPassword(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := f.ChangePassword(t.Context(), f.try(temporary, nil), session, Hash(hashOf(t, "clave-definitiva"))); err != nil {
+	if err := f.ChangePassword(t.Context(), f.try(temporary, nil), session, Hash(dbtest.SecretHash("clave-definitiva"))); err != nil {
 		t.Fatal(err)
 	}
 	if session, err = f.WebSession(t.Context(), current.Token); err != nil || session.MustChangePassword {
@@ -508,7 +540,7 @@ func TestTemporaryPassword(t *testing.T) {
 // Las sesiones de otras personas no se tocan.
 func TestOthersKeepTheirSessions(t *testing.T) {
 	f := setup(t)
-	f.exec("INSERT INTO employees (full_name, username, password_hash) VALUES ('Luis', 'prueba.luis', $1)", hashOf(t, "la-clave-de-luis"))
+	f.exec("INSERT INTO employees (full_name, username, password_hash) VALUES ('Luis', 'prueba.luis', $1)", dbtest.SecretHash("la-clave-de-luis"))
 	attempt, err := f.CheckPassword(t.Context(), "prueba.luis", "la-clave-de-luis")
 	if err != nil {
 		t.Fatal(err)
@@ -553,7 +585,7 @@ func TestChangePIN(t *testing.T) {
 
 func TestCreateOwner(t *testing.T) {
 	f := setup(t)
-	hash := Hash(hashOf(t, "la-clave-de-rosa"))
+	hash := Hash(dbtest.SecretHash("la-clave-de-rosa"))
 	if _, err := f.CreateOwner(t.Context(), Owner{"Rosa", "Prueba.Rosa", "Rosa.Prueba@tienda.ec"}, hash); err != nil {
 		t.Fatal(err)
 	}

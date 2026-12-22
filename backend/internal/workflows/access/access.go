@@ -1,11 +1,11 @@
-// Package access coordina el ingreso y las credenciales: identidad y auditoría en una sola transacción.
+// Package access coordina el ingreso, las credenciales, las sucursales y los equipos: cada cambio y su auditoría
+// van en una sola transacción.
 package access
 
 import (
 	"context"
 	"errors"
 
-	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -48,37 +48,72 @@ func (s *Service) within(ctx context.Context, fn func(*Service) error) error {
 	return pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error { return fn(s.Bind(tx)) })
 }
 
+// change ejecuta un cambio y lo anota en la misma transacción. fn completa la entrada con lo que cambió.
+func (s *Service) change(ctx context.Context, entry audit.Entry, fn func(*Service, *audit.Entry) error) error {
+	err := s.within(ctx, func(s *Service) error {
+		if err := fn(s, &entry); err != nil {
+			return err
+		}
+		return s.audit.Record(ctx, entry)
+	})
+	if errors.Is(err, ErrForbidden) {
+		// Ya fuera de la transacción, que se revirtió.
+		return s.deny(ctx, entry, "forbidden", err)
+	}
+	return err
+}
+
+// deny anota un rechazo y devuelve su causa.
+func (s *Service) deny(ctx context.Context, entry audit.Entry, reason string, cause error) error {
+	entry.Denied, entry.Reason = true, reason
+	if err := s.audit.Record(ctx, entry); err != nil {
+		return err
+	}
+	return cause
+}
+
+// about pone como autor y objeto de la entrada a una persona.
+func about(p identity.Person, entry audit.Entry) audit.Entry {
+	entry.EmployeeID, entry.EntityType, entry.EntityID = p.EmployeeID, "employee", p.EmployeePublicID
+	return entry
+}
+
 // SignIn abre una sesión web.
 func (s *Service) SignIn(ctx context.Context, username, password string) (identity.OpenedSession, error) {
 	var opened identity.OpenedSession
-	attempt, err := s.checkPassword(ctx, "session.create", username, password)
-	if err == nil {
-		err = s.within(ctx, func(s *Service) (err error) {
-			if opened, err = s.identity.OpenWebSession(ctx, attempt); err != nil {
-				return err
-			}
-			return s.audit.Record(ctx, audit.Entry{
-				EmployeeID: attempt.EmployeeID, Action: "session.create", EntityType: "session", EntityID: opened.PublicID,
-			})
+	err := s.withPassword(ctx, audit.Entry{Action: "session.create"}, username, password,
+		func(s *Service, a identity.Attempt, e *audit.Entry) (err error) {
+			opened, err = s.identity.OpenWebSession(ctx, a)
+			e.EntityType, e.EntityID = "session", opened.PublicID
+			return err
 		})
+	return opened, err
+}
+
+// withPassword ejecuta un cambio que pide usuario y clave en lugar de una sesión.
+func (s *Service) withPassword(ctx context.Context, entry audit.Entry, username, password string, fn func(*Service, identity.Attempt, *audit.Entry) error) error {
+	attempt, err := s.checkPassword(ctx, entry, username, password)
+	if err == nil {
+		err = s.change(ctx, about(attempt.Person, entry), func(s *Service, e *audit.Entry) error { return fn(s, attempt, e) })
+	}
+	if errors.Is(err, ErrForbidden) || errors.Is(err, identity.ErrTemporaryPassword) {
+		// La clave era correcta: equivocarse de sucursal no gasta intentos.
+		if acceptErr := s.identity.AcceptPassword(ctx, attempt); acceptErr != nil {
+			err = acceptErr
+		}
 	}
 	if errors.Is(err, identity.ErrWrongPassword) || errors.Is(err, identity.ErrNoAttempts) {
 		err = ErrInvalidCredentials
 	}
-	return opened, err
+	return err
 }
 
 // checkPassword comprueba la clave y anota el rechazo. Solo el de una persona que existe y con intentos:
 // el bloqueo limita cuántas filas puede provocar quien prueba claves desde fuera.
-func (s *Service) checkPassword(ctx context.Context, action, username, password string) (identity.Attempt, error) {
+func (s *Service) checkPassword(ctx context.Context, entry audit.Entry, username, password string) (identity.Attempt, error) {
 	attempt, err := s.identity.CheckPassword(ctx, username, password)
 	if errors.Is(err, identity.ErrWrongPassword) {
-		if auditErr := s.audit.Record(ctx, audit.Entry{
-			EmployeeID: attempt.EmployeeID, Action: action, EntityType: "employee", EntityID: attempt.EmployeePublicID,
-			Denied: true, Reason: "wrong_password",
-		}); auditErr != nil {
-			return attempt, auditErr
-		}
+		err = s.deny(ctx, about(attempt.Person, entry), "wrong_password", err)
 	}
 	return attempt, err
 }
@@ -90,14 +125,9 @@ func (s *Service) Session(ctx context.Context, token string) (identity.Session, 
 
 // SignOut cierra la sesión.
 func (s *Service) SignOut(ctx context.Context, session identity.Session) error {
-	return s.within(ctx, func(s *Service) error {
-		if err := s.identity.CloseSession(ctx, session.ID); err != nil {
-			return err
-		}
-		return s.audit.Record(ctx, audit.Entry{
-			EmployeeID: session.EmployeeID, Action: "session.revoke", EntityType: "session", EntityID: session.PublicID,
-		})
-	})
+	return s.change(ctx, audit.Entry{
+		EmployeeID: session.EmployeeID, DeviceID: session.DeviceID, Action: "session.revoke", EntityType: "session", EntityID: session.PublicID,
+	}, func(s *Service, _ *audit.Entry) error { return s.identity.CloseSession(ctx, session.ID) })
 }
 
 // ChangePassword cambia la clave propia y cierra las demás sesiones.
@@ -127,52 +157,12 @@ func (s *Service) ChangePIN(ctx context.Context, session identity.Session, passw
 }
 
 func (s *Service) changeCredential(ctx context.Context, session identity.Session, action, password string, change func(*Service, identity.Attempt) error) error {
-	attempt, err := s.checkPassword(ctx, action, session.Username, password)
+	entry := audit.Entry{DeviceID: session.DeviceID, Action: action}
+	attempt, err := s.checkPassword(ctx, entry, session.Username, password)
 	if err != nil {
 		return err
 	}
-	return s.within(ctx, func(s *Service) error {
-		if err := change(s, attempt); err != nil {
-			return err
-		}
-		return s.audit.Record(ctx, audit.Entry{
-			EmployeeID: session.EmployeeID, Action: action, EntityType: "employee", EntityID: session.EmployeePublicID,
-		})
-	})
-}
-
-// Branch es una sucursal donde trabaja la persona. Role está vacío para la dueña o el dueño, que puede todo.
-type Branch struct {
-	PublicID uuid.UUID
-	Name     string
-	Role     string
-}
-
-// Branches devuelve las sucursales activas que alcanza la sesión.
-func (s *Service) Branches(ctx context.Context, session identity.Session) ([]Branch, error) {
-	assignments, err := s.identity.Assignments(ctx, session.EmployeeID)
-	if err != nil {
-		return nil, err
-	}
-	roles := make(map[int64]string, len(assignments))
-	for _, a := range assignments {
-		roles[a.BranchID] = a.RoleName
-	}
-	all, err := s.branches.List(ctx)
-	if err != nil {
-		return nil, err
-	}
-	reachable := []Branch{}
-	for _, b := range all {
-		role, assigned := roles[b.ID]
-		if session.IsOwner {
-			role = ""
-		}
-		if b.IsActive && (assigned || session.IsOwner) {
-			reachable = append(reachable, Branch{PublicID: b.PublicID, Name: b.Name, Role: role})
-		}
-	}
-	return reachable, nil
+	return s.change(ctx, about(session.Person, entry), func(s *Service, _ *audit.Entry) error { return change(s, attempt) })
 }
 
 // CreateOwner registra a una dueña o un dueño desde el servidor.

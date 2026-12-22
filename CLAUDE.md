@@ -45,11 +45,14 @@ Solo lista lo que ya existe. Quien crea una pieza compartida agrega su línea en
 | Usar un servicio dentro de la transacción del caso de uso (Go) | `Bind(tx)` del servicio, como `branches.Service.Bind` |
 | Registrar una ruta y su contrato OpenAPI (Go) | `httpapi.New`, con Huma |
 | Probar contra PostgreSQL sin dejar datos (Go) | `dbtest.Begin`, como en `backend/internal/modules/branches/service_test.go` |
-| Caso de uso que coordina módulos en una transacción y su auditoría (Go) | `backend/internal/workflows/access`, con su `within` |
+| Caso de uso que coordina módulos en una transacción y su auditoría (Go) | `backend/internal/workflows/access`, con su `change` |
+| Comprobar permiso y sucursal (Go) | `authorize` de `backend/internal/workflows/access/authorize.go`. Un permiso nuevo: su fila en la migración del módulo y su constante ahí |
 | Anotar un cambio o un rechazo en la auditoría (Go) | `audit.Service.Record` |
-| Ruta que exige sesión web (Go) | `sessionGroup` y `sessionFrom` de `backend/internal/transport/httpapi/session.go` |
+| Ruta que exige sesión, de la web, del POS o de los dos (Go) | `sessionGroup` y `sessionFrom` de `backend/internal/transport/httpapi/session.go`, y su fila en `TestRoutesByRole` |
+| Secreto al azar del que solo se guarda la huella (Go) | `token.New` y `token.Hash` |
 | Convertir un error de negocio en respuesta (Go) | una línea en `translations` de `backend/internal/transport/httpapi/errors.go`; el handler devuelve el error tal cual |
-| Probar concurrencia contra PostgreSQL (Go) | `dbtest.Pool`, borrando lo creado |
+| Probar concurrencia contra PostgreSQL (Go) | `dbtest.Pool`, borrando lo creado. Dos casos de uso que se esperan, con `race` de `backend/internal/workflows/access/race_test.go` |
+| Clave o PIN de una persona de prueba (Go) | `dbtest.SecretHash` |
 | Comprobar que la base rechaza algo (Go) | un caso más en `backend/schema/schema_test.go` |
 | Dirección de la API en la web | `API_URL` de `$app/env/public`; se declara en `web/src/env.ts` |
 | Dirección de la API en el POS | `apiUrl` de `pos/lib/main.dart` |

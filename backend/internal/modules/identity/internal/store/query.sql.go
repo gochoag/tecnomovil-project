@@ -12,6 +12,24 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const acceptPIN = `-- name: AcceptPIN :execrows
+UPDATE employees SET pin_failed_attempts = 0, pin_locked_until = NULL
+WHERE id = $1 AND pin_hash = $2::text AND is_active
+`
+
+type AcceptPINParams struct {
+	ID      int64
+	PinHash string
+}
+
+func (q *Queries) AcceptPIN(ctx context.Context, arg AcceptPINParams) (int64, error) {
+	result, err := q.db.Exec(ctx, acceptPIN, arg.ID, arg.PinHash)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const acceptPassword = `-- name: AcceptPassword :execrows
 UPDATE employees SET failed_attempts = 0, locked_until = NULL
 WHERE id = $1 AND password_hash = $2 AND is_active
@@ -71,18 +89,58 @@ func (q *Queries) ChangePassword(ctx context.Context, arg ChangePasswordParams) 
 	return result.RowsAffected(), nil
 }
 
-const findWebSession = `-- name: FindWebSession :one
-SELECT s.id, s.public_id, e.id AS employee_id, e.public_id AS employee_public_id, e.full_name, e.username, e.is_owner,
+const findResumableSession = `-- name: FindResumableSession :one
+SELECT s.id, e.id AS employee_id, e.public_id AS employee_public_id, e.is_owner
+FROM sessions s
+JOIN employees e ON e.id = s.employee_id
+WHERE s.device_id = $1::bigint AND e.username = $2
+  AND s.revoked_at IS NULL AND s.expires_at > now() AND e.is_active AND e.pin_hash IS NOT NULL
+`
+
+type FindResumableSessionParams struct {
+	DeviceID int64
+	Username string
+}
+
+type FindResumableSessionRow struct {
+	ID               int64
+	EmployeeID       int64
+	EmployeePublicID uuid.UUID
+	IsOwner          bool
+}
+
+// Solo la abre la clave: una vigente dice que la persona ingresó con ella en este equipo hace menos de 12 horas.
+func (q *Queries) FindResumableSession(ctx context.Context, arg FindResumableSessionParams) (FindResumableSessionRow, error) {
+	row := q.db.QueryRow(ctx, findResumableSession, arg.DeviceID, arg.Username)
+	var i FindResumableSessionRow
+	err := row.Scan(
+		&i.ID,
+		&i.EmployeeID,
+		&i.EmployeePublicID,
+		&i.IsOwner,
+	)
+	return i, err
+}
+
+const findSession = `-- name: FindSession :one
+SELECT s.id, s.public_id, s.device_id, e.id AS employee_id, e.public_id AS employee_public_id, e.full_name, e.username, e.is_owner,
   (e.pin_hash IS NOT NULL)::boolean AS has_pin,
   (e.temporary_password_expires_at IS NOT NULL)::boolean AS must_change_password
 FROM sessions s
 JOIN employees e ON e.id = s.employee_id
-WHERE s.token_hash = $1 AND s.device_id IS NULL AND s.revoked_at IS NULL AND s.expires_at > now() AND e.is_active
+WHERE s.token_hash = $1 AND (s.device_id IS NOT NULL) = $2::boolean
+  AND s.revoked_at IS NULL AND s.expires_at > now() AND e.is_active
 `
 
-type FindWebSessionRow struct {
+type FindSessionParams struct {
+	TokenHash []byte
+	OnDevice  bool
+}
+
+type FindSessionRow struct {
 	ID                 int64
 	PublicID           uuid.UUID
+	DeviceID           *int64
 	EmployeeID         int64
 	EmployeePublicID   uuid.UUID
 	FullName           string
@@ -92,12 +150,13 @@ type FindWebSessionRow struct {
 	MustChangePassword bool
 }
 
-func (q *Queries) FindWebSession(ctx context.Context, tokenHash []byte) (FindWebSessionRow, error) {
-	row := q.db.QueryRow(ctx, findWebSession, tokenHash)
-	var i FindWebSessionRow
+func (q *Queries) FindSession(ctx context.Context, arg FindSessionParams) (FindSessionRow, error) {
+	row := q.db.QueryRow(ctx, findSession, arg.TokenHash, arg.OnDevice)
+	var i FindSessionRow
 	err := row.Scan(
 		&i.ID,
 		&i.PublicID,
+		&i.DeviceID,
 		&i.EmployeeID,
 		&i.EmployeePublicID,
 		&i.FullName,
@@ -139,42 +198,51 @@ func (q *Queries) InsertOwner(ctx context.Context, arg InsertOwnerParams) (Inser
 	return i, err
 }
 
-const insertWebSession = `-- name: InsertWebSession :one
-INSERT INTO sessions (token_hash, employee_id, expires_at)
-VALUES ($1, $2, now() + make_interval(days => $3::integer))
+const insertSession = `-- name: InsertSession :one
+INSERT INTO sessions (token_hash, employee_id, device_id, expires_at)
+VALUES ($1, $2, $3, now() + make_interval(hours => $4::integer))
 RETURNING public_id, expires_at
 `
 
-type InsertWebSessionParams struct {
+type InsertSessionParams struct {
 	TokenHash  []byte
 	EmployeeID int64
-	ValidDays  int32
+	DeviceID   *int64
+	ValidHours int32
 }
 
-type InsertWebSessionRow struct {
+type InsertSessionRow struct {
 	PublicID  uuid.UUID
 	ExpiresAt pgtype.Timestamptz
 }
 
-func (q *Queries) InsertWebSession(ctx context.Context, arg InsertWebSessionParams) (InsertWebSessionRow, error) {
-	row := q.db.QueryRow(ctx, insertWebSession, arg.TokenHash, arg.EmployeeID, arg.ValidDays)
-	var i InsertWebSessionRow
+func (q *Queries) InsertSession(ctx context.Context, arg InsertSessionParams) (InsertSessionRow, error) {
+	row := q.db.QueryRow(ctx, insertSession,
+		arg.TokenHash,
+		arg.EmployeeID,
+		arg.DeviceID,
+		arg.ValidHours,
+	)
+	var i InsertSessionRow
 	err := row.Scan(&i.PublicID, &i.ExpiresAt)
 	return i, err
 }
 
 const listAssignments = `-- name: ListAssignments :many
-SELECT eb.branch_id, r.name AS role_name
+SELECT eb.branch_id, r.name AS role_name,
+  ARRAY(SELECT rp.permission_code FROM role_permissions rp WHERE rp.role_id = r.id AND r.is_active ORDER BY 1)::text[] AS permissions
 FROM employee_branches eb
 JOIN roles r ON r.id = eb.role_id
 WHERE eb.employee_id = $1
 `
 
 type ListAssignmentsRow struct {
-	BranchID int64
-	RoleName string
+	BranchID    int64
+	RoleName    string
+	Permissions []string
 }
 
+// Un puesto desactivado no da permisos.
 func (q *Queries) ListAssignments(ctx context.Context, employeeID int64) ([]ListAssignmentsRow, error) {
 	rows, err := q.db.Query(ctx, listAssignments, employeeID)
 	if err != nil {
@@ -184,7 +252,7 @@ func (q *Queries) ListAssignments(ctx context.Context, employeeID int64) ([]List
 	var items []ListAssignmentsRow
 	for rows.Next() {
 		var i ListAssignmentsRow
-		if err := rows.Scan(&i.BranchID, &i.RoleName); err != nil {
+		if err := rows.Scan(&i.BranchID, &i.RoleName, &i.Permissions); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -195,14 +263,62 @@ func (q *Queries) ListAssignments(ctx context.Context, employeeID int64) ([]List
 	return items, nil
 }
 
+const listPermissions = `-- name: ListPermissions :many
+SELECT code FROM permissions ORDER BY code
+`
+
+func (q *Queries) ListPermissions(ctx context.Context) ([]string, error) {
+	rows, err := q.db.Query(ctx, listPermissions)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var code string
+		if err := rows.Scan(&code); err != nil {
+			return nil, err
+		}
+		items = append(items, code)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const reservePINAttempt = `-- name: ReservePINAttempt :one
+UPDATE employees
+SET pin_failed_attempts = CASE WHEN pin_locked_until IS NULL THEN pin_failed_attempts + 1 ELSE 1 END,
+  pin_locked_until = CASE WHEN pin_locked_until IS NULL AND pin_failed_attempts + 1 >= $1::integer
+    THEN now() + make_interval(mins => $2::integer) END
+WHERE id = $3 AND is_active AND pin_hash IS NOT NULL AND (pin_locked_until IS NULL OR pin_locked_until <= now())
+RETURNING pin_hash::text AS pin_hash
+`
+
+type ReservePINAttemptParams struct {
+	MaxAttempts int32
+	LockMinutes int32
+	ID          int64
+}
+
+// El mismo conteo que el de la clave, en sus propias columnas.
+func (q *Queries) ReservePINAttempt(ctx context.Context, arg ReservePINAttemptParams) (string, error) {
+	row := q.db.QueryRow(ctx, reservePINAttempt, arg.MaxAttempts, arg.LockMinutes, arg.ID)
+	var pin_hash string
+	err := row.Scan(&pin_hash)
+	return pin_hash, err
+}
+
 const reservePasswordAttempt = `-- name: ReservePasswordAttempt :one
 UPDATE employees
 SET failed_attempts = CASE WHEN locked_until IS NULL THEN failed_attempts + 1 ELSE 1 END,
   locked_until = CASE WHEN locked_until IS NULL AND failed_attempts + 1 >= $1::integer
     THEN now() + make_interval(mins => $2::integer) END
 WHERE username = $3 AND is_active AND (locked_until IS NULL OR locked_until <= now())
-RETURNING id, public_id, password_hash,
-  coalesce(temporary_password_expires_at <= now(), false)::boolean AS has_expired_password
+RETURNING id, public_id, is_owner, password_hash,
+  coalesce(temporary_password_expires_at <= now(), false)::boolean AS has_expired_password,
+  (temporary_password_expires_at IS NOT NULL)::boolean AS must_change_password
 `
 
 type ReservePasswordAttemptParams struct {
@@ -214,8 +330,10 @@ type ReservePasswordAttemptParams struct {
 type ReservePasswordAttemptRow struct {
 	ID                 int64
 	PublicID           uuid.UUID
+	IsOwner            bool
 	PasswordHash       string
 	HasExpiredPassword bool
+	MustChangePassword bool
 }
 
 // El intento se cuenta antes de comprobar la clave: una ráfaga simultánea no prueba más de las permitidas.
@@ -225,10 +343,53 @@ func (q *Queries) ReservePasswordAttempt(ctx context.Context, arg ReservePasswor
 	err := row.Scan(
 		&i.ID,
 		&i.PublicID,
+		&i.IsOwner,
 		&i.PasswordHash,
 		&i.HasExpiredPassword,
+		&i.MustChangePassword,
 	)
 	return i, err
+}
+
+const resumeSession = `-- name: ResumeSession :one
+UPDATE sessions SET token_hash = $2, last_used_at = now()
+WHERE id = $1 AND revoked_at IS NULL AND expires_at > now()
+RETURNING public_id, expires_at
+`
+
+type ResumeSessionParams struct {
+	ID        int64
+	TokenHash []byte
+}
+
+type ResumeSessionRow struct {
+	PublicID  uuid.UUID
+	ExpiresAt pgtype.Timestamptz
+}
+
+// El vencimiento no cambia: el PIN no alarga las 12 horas.
+func (q *Queries) ResumeSession(ctx context.Context, arg ResumeSessionParams) (ResumeSessionRow, error) {
+	row := q.db.QueryRow(ctx, resumeSession, arg.ID, arg.TokenHash)
+	var i ResumeSessionRow
+	err := row.Scan(&i.PublicID, &i.ExpiresAt)
+	return i, err
+}
+
+const revokeDeviceSessions = `-- name: RevokeDeviceSessions :exec
+UPDATE sessions SET revoked_at = now()
+WHERE device_id = $1::bigint AND revoked_at IS NULL
+  AND employee_id = coalesce($2, employee_id)
+`
+
+type RevokeDeviceSessionsParams struct {
+	DeviceID   int64
+	EmployeeID *int64
+}
+
+// Sin persona, las de todos.
+func (q *Queries) RevokeDeviceSessions(ctx context.Context, arg RevokeDeviceSessionsParams) error {
+	_, err := q.db.Exec(ctx, revokeDeviceSessions, arg.DeviceID, arg.EmployeeID)
+	return err
 }
 
 const revokeSession = `-- name: RevokeSession :execrows

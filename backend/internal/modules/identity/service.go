@@ -44,6 +44,13 @@ func (s *Service) Bind(tx pgx.Tx) *Service {
 	return &Service{queries: s.queries.WithTx(tx)}
 }
 
+// Person es quien actúa. EmployeeID relaciona módulos y nunca sale de la API.
+type Person struct {
+	EmployeeID       int64
+	EmployeePublicID uuid.UUID
+	IsOwner          bool
+}
+
 // Owner son los datos de una dueña o un dueño. Email es opcional.
 type Owner struct {
 	FullName, Username, Email string
@@ -97,10 +104,11 @@ func (s *Service) CreateOwner(ctx context.Context, o Owner, password Hash) (uuid
 	return row.PublicID, err
 }
 
-// Assignment es el puesto de una persona en una sucursal.
+// Assignment es el puesto de una persona en una sucursal, con los permisos que le da.
 type Assignment struct {
-	BranchID int64
-	RoleName string
+	BranchID    int64
+	RoleName    string
+	Permissions []string
 }
 
 // Assignments devuelve las sucursales donde trabaja una persona.
@@ -114,4 +122,9 @@ func (s *Service) Assignments(ctx context.Context, employeeID int64) ([]Assignme
 		assignments[i] = Assignment(row)
 	}
 	return assignments, nil
+}
+
+// Permissions devuelve todos los permisos que existen.
+func (s *Service) Permissions(ctx context.Context) ([]string, error) {
+	return s.queries.ListPermissions(ctx)
 }
