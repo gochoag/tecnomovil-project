@@ -1,3 +1,21 @@
 .env
 backend/.bin/
 backend/tmp/
+
+# Mocks sin aprobar (docs/inicio.md, sección 5)
+web/src/routes/design/
+pos/lib/design/
+
+# Claude Code y material de trabajo de Impeccable
+.claude/settings.local.json
+.playwright-mcp/
+**/.impeccable/mocks/
+**/.impeccable/questions/
+**/.impeccable/review/
+**/.impeccable/hook.cache.json
+**/.impeccable/hook.pending.json
+**/.impeccable/config.local.json
+
+.idea/
+.DS_Store
+Thumbs.db
