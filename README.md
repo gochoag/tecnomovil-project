@@ -49,7 +49,7 @@ Los comandos son iguales en Windows, Linux y macOS. Las tres usan los mismos pue
 | Comando | Qué hace |
 |---|---|
 | `task doctor` | Revisa herramientas, versiones, Docker, `.env` y hooks |
-| `task migrate:diff -- nombre_del_cambio` | Crea la migración de lo que cambió en `backend/ent/schema` |
+| `task migrate:diff -- nombre_del_cambio` | Crea la migración de lo que cambió en `backend/schema` |
 | `task migrate` | Aplica las migraciones pendientes. `task dev` y `task api` ya lo hacen al arrancar |
 | `task gen` | Regenera el código de sqlc desde los `query.sql` |
 | `task mock` | Enciende los dos servidores de los mocks: vista completa y varias pantallas |
@@ -60,7 +60,7 @@ Los comandos son iguales en Windows, Linux y macOS. Las tres usan los mismos pue
 ## Estructura
 
 ```text
-backend/   API y trabajador en Go, esquema Ent, migraciones Atlas y consultas sqlc
+backend/   API y trabajador en Go, esquema SQL, migraciones Atlas y consultas sqlc
 web/       SvelteKit y TypeScript, compilado a archivos estáticos
 pos/       Flutter para Windows y Android
 deploy/    deploy-dev para tu equipo y deploy-produccion para el VPS

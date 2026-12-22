@@ -39,7 +39,7 @@ Solo lista lo que ya existe. Quien crea una pieza compartida agrega su línea en
 
 | Necesitas | Usa |
 |---|---|
-| Ejemplo del recorrido completo: esquema, migración, consulta, servicio y prueba | `backend/ent/schema/branch.go` y `backend/internal/modules/branches` |
+| Ejemplo del recorrido completo: esquema, migración, consulta, servicio y prueba | `backend/schema/01_branches.sql` y `backend/internal/modules/branches` |
 | Arrancar un proceso con pool, `/health` y parada ordenada (Go) | `bootstrap.Main` |
 | Variable de entorno obligatoria (Go) | `bootstrap.RequiredEnv` |
 | Usar un servicio dentro de la transacción del caso de uso (Go) | `Bind(tx)` del servicio, como `branches.Service.Bind` |
@@ -84,7 +84,7 @@ Los mocks usan los componentes reales de la web y los datos de la API local; nun
 | `task mock` | los dos servidores temporales de los mocks de `design/`: vista completa (4500) y varias pantallas (4501) |
 | `task db` / `task down` | levanta y migra el PostgreSQL de Docker / detiene todos los contenedores |
 | `task vps` | ensayo local de la imagen de producción |
-| `task migrate:diff -- nombre` | crea la migración de lo que cambió en `backend/ent/schema` y regenera sqlc |
+| `task migrate:diff -- nombre` | crea la migración de lo que cambió en `backend/schema` y regenera sqlc |
 | `task migrate` | aplica las migraciones pendientes; con `DOTENV=backend/.env`, en el PostgreSQL del equipo |
 | `task atlas -- <comando>` | cualquier otro comando de Atlas, como `migrate status --env apply` |
 | `task gen` | regenera el código de sqlc |
@@ -99,9 +99,9 @@ Los mocks usan los componentes reales de la web y los datos de la API local; nun
 ## Reglas fijas
 - **Monolito modular con hexagonal selectiva**: los módulos no se importan entre sí y cada uno escribe solo sus tablas. Lo que cruza módulos lo coordina un caso de uso en `backend/internal/workflows` (la carpeta nace con el primero), con una sola transacción. Un puerto o un `domain/` se crea solo cuando cumple el criterio de `docs/estandares-backend-go.md` §1.
 - **El código manda sobre el contrato**: OpenAPI se genera desde las rutas de Huma. No hay una spec escrita a mano.
-- Ent solo describe tablas (`backend/ent/schema`); el ejecutable consulta con sqlc y pgx. SQL a mano en el `query.sql` de cada módulo, nunca concatenado con texto.
+- Las tablas se describen en SQL, en `backend/schema`: un archivo por módulo, numerado para que cada uno solo dependa de los anteriores. El ejecutable consulta con sqlc y pgx. SQL a mano en el `query.sql` de cada módulo, nunca concatenado con texto.
 - `backend/internal/modules/*/internal/store/` es **generado** por sqlc: no se edita a mano.
-- **Migraciones** solo con `task migrate:diff`, revisando el SQL. Hacia adelante y compatibles con la versión anterior. Una migración publicada no se edita: se corrige con otra. Atlas es la versión Community: no admite `ent://`, y por eso existe `backend/ent/ddl`.
+- **Migraciones** solo con `task migrate:diff`, revisando el SQL. Hacia adelante y compatibles con la versión anterior. Una migración publicada no se edita: se corrige con otra. Una regla de tabla escrita solo en la migración la borra la siguiente: va siempre en `backend/schema`. Los roles y permisos sí van a mano en la migración, porque Atlas Community no los compara.
 - **Dinero**: `bigint` en unidad menor, con sufijo `_minor` y moneda explícita; `int64` en Go. Costes y tasas, `numeric`. Nunca float.
 - **Claves**: `id bigint GENERATED ALWAYS AS IDENTITY` interno y `public_id` UUID v4 en URL y respuestas. El `id` interno nunca sale de la API.
 - **Estados** en `text` con `CHECK`. Las opciones que la tienda puede cambiar (métodos de pago, motivos, impuestos) van en la base, en catálogos con FK, nunca en una constante. Sin `ENUM` nativo.
