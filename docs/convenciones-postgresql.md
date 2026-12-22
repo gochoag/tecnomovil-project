@@ -8,7 +8,7 @@ Todos los módulos y sucursales usan las mismas tablas de la empresa. El servido
 
 - **Propiedad.** Ventas escribe en `public.sales` y `public.sale_lines`. Pagos escribe en `public.payments`. Los informes autorizados pueden unirlas por `sale_id`. El coordinador llama a cada módulo dentro de la misma transacción.
 - **Sucursales.** Las tablas operativas identifican la sucursal mediante `branch_id` o una relación inequívoca con su padre. Validar en cada operación el alcance del usuario y del dispositivo. El catálogo común puede compartirse sin duplicar productos por sucursal.
-- **Migraciones.** Ent describe las entidades. Atlas mantiene un historial lineal para la base y un único paso de migración por despliegue. sqlc conserva las consultas y el código generado privados de cada módulo. Revisar nombres de tablas, índices y vistas entre módulos antes de integrar.
+- **Migraciones.** `backend/schema` describe las tablas en SQL, con un archivo por módulo. Atlas mantiene un historial lineal para la base y un único paso de migración por despliegue. sqlc conserva las consultas y el código generado privados de cada módulo. Revisar nombres de tablas, índices y vistas entre módulos antes de integrar.
 - **Permisos.** Reservar la creación y modificación de objetos al rol de migraciones. La API y el trabajador usan roles de ejecución sin propiedad de las tablas ni permiso de creación en el esquema. Verificar que `public` sea el esquema de aplicación efectivo y que ningún rol no confiable pueda crear objetos en la [ruta de búsqueda de PostgreSQL](https://www.postgresql.org/docs/17/ddl-schemas.html#DDL-SCHEMAS-PATH). El nombre del esquema no concede acceso público a los datos.
 
 ## 1. Cómo nombrar una nueva tabla
@@ -54,7 +54,7 @@ Usar `NOT NULL` para datos obligatorios. Reservar `NULL` para ausencia con signi
 
 Usar `text` y restricciones `CHECK` con nombre para reglas comerciales. Aplicar `NOT NULL` donde el dato sea obligatorio y `UNIQUE` en el ámbito adecuado. Una descripción libre no necesita un límite arbitrario de 255 caracteres. Fijar topes de carga en la API y el POS. Para nombres, normalizar según la política acordada y comprobar contenido significativo. Para códigos, preservar ceros y rechazar excesos. `char_length` mide caracteres y `octet_length` mide bytes. En Go validar UTF-8 y aplicar la misma unidad.
 
-En el ensayo de Ent 0.14.5 con Atlas 1.4.7, `MaxLen` contó bytes y `MaxRuneLen` puntos de código. Ninguno impuso el límite de la columna en el DDL obtenido. Como el ejecutable usa sqlc y pgx, declarar las reglas persistentes con `entsql.Checks` y probar una escritura SQL directa. Cada restricción tiene un nombre estable para traducir el SQLSTATE 23514.
+Declarar las reglas persistentes como `CHECK` en `backend/schema` y probar una escritura SQL directa. Cada restricción tiene un nombre estable para traducir el SQLSTATE 23514.
 
 ### Estados y catálogos · Criterio recomendado para implementar
 
@@ -97,7 +97,7 @@ Ejecutar la comprobación y el alta local en la misma transacción breve. La pru
 
 **Resultado de la comparación.** En PostgreSQL 17.12, con 30.000 ventas, tres sucursales, 5 % pendientes y seis rondas medidas, los tres modelos aprovecharon su índice compuesto. Medianas de los lotes, 337 ms para ENUM, 304 ms para CHECK y 519 ms para FK. Las duraciones se solaparon y el orden cambió entre ensayos. El ENUM ocupó menos espacio. La FK añadió un JOIN al informe por código. Los resultados respaldan elegir por comportamiento y evolución. No dimensionan el VPS.
 
-**Compatibilidad.** `field.Enum` de Ent generó `character varying` sin validar el conjunto en PostgreSQL y sqlc aceptó una cadena ajena. Usar `field.Text` y `entsql.Checks`. La prueba de ENUM nativo utilizó SQL versionado separado con Atlas Community. sqlc produjo un tipo Go y constantes. La vía declarativa [documentada por Ent](https://entgo.io/docs/migration/enum-types/) con `composite_schema` requiere Atlas Pro. Para [añadir un valor ENUM](https://www.postgresql.org/docs/17/sql-altertype.html) confirmar la revisión antes de utilizarlo. [Retirarlo o reordenarlo](https://www.postgresql.org/docs/17/datatype-enum.html) exige recrear el tipo.
+**Compatibilidad.** Con un ENUM nativo, sqlc produjo un tipo Go y constantes. Para [añadir un valor ENUM](https://www.postgresql.org/docs/17/sql-altertype.html) confirmar la revisión antes de utilizarlo. [Retirarlo o reordenarlo](https://www.postgresql.org/docs/17/datatype-enum.html) exige recrear el tipo.
 
 ## 3. Restricciones e índices
 
@@ -151,14 +151,14 @@ ALTER TABLE sales
     REFERENCES cash_shifts (branch_id, id) ON DELETE RESTRICT;
 ```
 
-Este fragmento explica la regla que se debe declarar al crear las tablas. El par único cuesta un índice adicional aunque `id` ya sea único. Permite referenciar la pareja y realizar consultas por sucursal. Si la filial se infiere siempre de un único padre, como en `sale_lines → sales`, se puede omitir `branch_id` en la hija. Evitar duplicar la sucursal en cada tabla sin una consulta o restricción que lo justifique.
+Este fragmento explica la regla que se debe declarar en `backend/schema` al crear las tablas. Añadida solo en la migración, la siguiente comparación de Atlas la borra, como se comprobó en el ensayo. El par único cuesta un índice adicional aunque `id` ya sea único. Permite referenciar la pareja y realizar consultas por sucursal. Si la filial se infiere siempre de un único padre, como en `sale_lines → sales`, se puede omitir `branch_id` en la hija. Evitar duplicar la sucursal en cada tabla sin una consulta o restricción que lo justifique.
 
 **Acciones de borrado.** Preferir `ON DELETE RESTRICT` para ventas, turnos, pagos y cualquier dato con valor histórico. Autorizar `CASCADE` solo en dependientes que carecen de vida propia y que es correcto eliminar junto con el padre, por ejemplo líneas de un carrito temporal. Usar `SET NULL` si el vínculo es opcional y la fila conserva significado sin él. Mantener claves internas estables y el comportamiento predeterminado `ON UPDATE NO ACTION`. Una FK no comprueba que el turno esté abierto ni que el empleado esté autorizado. Esas comprobaciones corresponden al caso de uso de la venta.
 
 ## 5. Entrega entre Windows, Linux y macOS
 
-1. **Autor.** Definir el modelo Ent en singular, por ejemplo `SaleLine`. Fijar la [tabla mediante anotación](https://entgo.io/docs/schema-annotations/) cuando corresponda, el índice mediante [`StorageKey`](https://entgo.io/docs/schema-indexes/) y el nombre de una FK simple mediante [`edge.Symbol`](https://entgo.io/docs/schema-edges/). Evitar nombres inferidos que cambien al renombrar una relación Go.
-2. **Revisor de datos.** Revisar el SQL de Atlas, tipos, nulabilidad, nombres, política de borrado y coste de índices. Para reglas compuestas o parciales verificar el DDL real y una segunda comparación tras aplicar la migración. Si el modelo no representa alguna regla, documentar y preservar su SQL en el historial antes de aceptar otra diferencia de Atlas.
+1. **Autor.** Escribir la tabla en el archivo de su módulo, en `backend/schema`. Los archivos se leen por orden de nombre: cada uno solo referencia tablas de los anteriores. Dar nombre explícito a las restricciones y a los índices según §3.
+2. **Revisor de datos.** Revisar el SQL de Atlas, tipos, nulabilidad, nombres, política de borrado y coste de índices. Para reglas compuestas o parciales verificar el DDL real y una segunda comparación tras aplicar la migración. Los roles y permisos no los compara Atlas Community: van en una migración escrita a mano, con su motivo en un comentario.
 3. **Revisor de aplicación.** Compilar las consultas sqlc y validarlas en una base efímera migrada. Comprobar el informe, los errores y los planes. En pgx discriminar por SQLSTATE y nombre de restricción estable, sin analizar frases del mensaje. Por ejemplo `23505` puede representar un turno duplicado o un UUID ya usado. Los dos conflictos requieren respuestas distintas.
 
 Rotar los papeles. La base auxiliar de comparación, la base de cada desarrollador y la base de integración son independientes. Atlas mantiene un historial lineal, con prefijos de versión únicos, revisión de funciones SQL y `atlas.sum`. Regenerar solo borradores propios que nunca se hayan publicado. Corregir las revisiones publicadas con una nueva migración. sqlc lee las mismas revisiones. Validar tanto una instalación limpia como la actualización de datos antiguos y la repetición sin cambios. Seguir el [plan de verificación](plan-verificacion.md).

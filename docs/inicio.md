@@ -116,7 +116,7 @@ Cada paso del proyecto (una pantalla, una ruta, un arreglo) sigue este orden:
 2. **Rama desde `develop`**, que crea la persona: `feat/…`, `fix/…`, `refactor/…` o `chore/…`.
 3. **Plan y confirmación.** La IA lee la parte de `docs/` que indica la tabla de `CLAUDE.md`, revisa el catálogo antes de crear algo y muestra el plan del paso. No crea archivos hasta que la persona lo confirma.
 4. **Mock, si es una pantalla.** Antes del plan carga las skills `impeccable`, `emil-design-eng` y `ui-ux-pro-max`, arma el mock y lo muestra en sus dos servidores (sección 5). Aplica los cambios con los servidores encendidos y vuelve a preguntar, hasta que la persona lo aprueba. Entonces los apaga y pasa el mock al proyecto.
-5. **Código.** Si toca una tabla, primero `backend/ent/schema`, luego `task migrate:diff -- nombre_del_cambio` y luego la consulta con `task gen`. El contrato OpenAPI sale del código. Rige `ponytail`.
+5. **Código.** Si toca una tabla, primero su archivo de `backend/schema`, luego `task migrate:diff -- nombre_del_cambio` y luego la consulta con `task gen`. El contrato OpenAPI sale del código. Rige `ponytail`.
 6. **Pruebas y jurado.** Toda prueba nueva o modificada la audita un subagente independiente, hasta que no queden hallazgos.
 7. **`task check`.**
 8. **La persona lo prueba en local**, con los pasos que le da la IA.

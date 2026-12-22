@@ -1,6 +1,6 @@
 # Tecnomóvil · Arquitectura interna del backend
 
-**Decisión confirmada** · Monolito modular en Go con arquitectura hexagonal selectiva, [estándares internos](estandares-backend-go.md) y [Ent, Atlas, sqlc y pgx](convenciones-postgresql.md) sobre PostgreSQL. La API y el trabajador comparten módulos de Go y pueden ejecutarse en procesos distintos. Todas las sucursales de la empresa y todos los módulos utilizan el [esquema compartido `public`](convenciones-postgresql.md#alcance-del-esquema-compartido) de la base propia del proyecto.
+**Decisión confirmada** · Monolito modular en Go con arquitectura hexagonal selectiva, [estándares internos](estandares-backend-go.md) y [SQL, Atlas, sqlc y pgx](convenciones-postgresql.md) sobre PostgreSQL. La API y el trabajador comparten módulos de Go y pueden ejecutarse en procesos distintos. Todas las sucursales de la empresa y todos los módulos utilizan el [esquema compartido `public`](convenciones-postgresql.md#alcance-del-esquema-compartido) de la base propia del proyecto.
 
 Cada acción de negocio tiene **un responsable de coordinarla**. Si confirma una venta, `checkout` necesita que Inventario, Ventas, Pagos y Caja acepten la misma operación. Los llama directamente en Go con una sola transacción. Si hay que enviar un documento, persiste el encargo y libera la conexión antes de contactar al proveedor.
 
@@ -38,7 +38,7 @@ Las llamadas internas son funciones Go. Un evento describe un hecho ya confirmad
 backend/
   cmd/api/                       servidor HTTP
   cmd/worker/                    tareas persistentes
-  ent/schema/                    esquema e índices agrupados por módulo
+  schema/                        tablas e índices en SQL, un archivo por módulo
   migrations/                    una historia Atlas y atlas.sum
   sqlc.yaml                      una salida por módulo
   internal/
@@ -178,7 +178,7 @@ Asumir entrega **al menos una vez**. Si el proveedor recibió el mensaje y el tr
 
 Mantener el presupuesto inicial de conexiones de cuatro por API y dos por trabajador en cada versión. Son doce durante la coexistencia de dos versiones, sujeto al límite efectivo del rol y del servidor compartido. Los informes se limitan dentro de ese presupuesto. El módulo de negocio no depende de cómo se inició el proceso. Las consolas independientes, `task dev` y el VPS ensamblan los mismos casos de uso.
 
-**Trabajo de tres desarrolladores.** Si una persona modifica Inventario, otra Pagos y otra el flujo de venta, acuerdan primero firmas, errores e invariantes del escenario común. Cada una prueba con una base aislada. Ent declara tablas e índices, Atlas produce un historial lineal revisado y sqlc genera por módulo leyendo esas migraciones. Al integrar, actualizar la rama y regenerar solo las revisiones propias aún no compartidas. Validar el historial, reconstruir desde cero y probar actualización desde la versión anterior. Un único paso de despliegue aplica migraciones compatibles con ambas versiones. Retirar columnas o contratos después de drenar la versión anterior y resolver las colas antiguas de terminales.
+**Trabajo de tres desarrolladores.** Si una persona modifica Inventario, otra Pagos y otra el flujo de venta, acuerdan primero firmas, errores e invariantes del escenario común. Cada una prueba con una base aislada. `backend/schema` declara tablas e índices, Atlas produce un historial lineal revisado y sqlc genera por módulo leyendo esas migraciones. Al integrar, actualizar la rama y regenerar solo las revisiones propias aún no compartidas. Validar el historial, reconstruir desde cero y probar actualización desde la versión anterior. Un único paso de despliegue aplica migraciones compatibles con ambas versiones. Retirar columnas o contratos después de drenar la versión anterior y resolver las colas antiguas de terminales.
 
 ## 7. Aceptación
 

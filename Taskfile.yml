@@ -176,12 +176,10 @@ tasks:
     cmd: "{{.ATLAS}} migrate apply --env apply"
 
   migrate:diff:
-    desc: "Crea la migración de lo que cambió en ent/schema: task migrate:diff -- add_products"
+    desc: "Crea la migración de lo que cambió en backend/schema: task migrate:diff -- add_products"
     dir: backend
     deps: [atlas:install]
     cmds:
-      - mkdir -p tmp
-      - go run ./ent/ddl > tmp/schema.sql
       - "{{.ATLAS}} migrate diff {{.CLI_ARGS}} --env diff"
       - task: gen
 

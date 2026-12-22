@@ -22,7 +22,7 @@ Las decisiones se pueden combinar. Un módulo puede tener dominio y adaptadores.
 backend/
   cmd/api/main.go                      arranque HTTP
   cmd/worker/main.go                   arranque del trabajador
-  ent/schema/                          tablas e índices por propietario
+  schema/                              tablas e índices en SQL, por propietario
   migrations/                          revisiones Atlas y atlas.sum
   sqlc.yaml                            salida privada por módulo
   internal/
@@ -169,7 +169,7 @@ Ejemplo de una entrega que incorpora descuentos autorizados y pagos mixtos. La d
 
 Los tres pueden trabajar desde Windows, Linux o macOS. Cada uno usa su base aislada. Las modalidades de desarrollo por terminales o `task dev` deben cambiar el arranque, manteniendo los mismos contratos. Los comandos están en el [README](../README.md#tres-modalidades-de-ejecución).
 
-**Cambios de esquema en paralelo.** Integrar primero la revisión aceptada. Quien tenga un borrador desactualizado incorpora la rama principal, revisa el modelo conjunto y regenera únicamente su borrador inédito. Revisar DDL, índices y funciones antes de actualizar `atlas.sum`. Publicar en el mismo cambio el modelo Ent, la revisión Atlas, las consultas y la salida sqlc. Ver las [convenciones de migración](convenciones-postgresql.md).
+**Cambios de esquema en paralelo.** Integrar primero la revisión aceptada. Quien tenga un borrador desactualizado incorpora la rama principal, revisa el modelo conjunto y regenera únicamente su borrador inédito. Revisar DDL, índices y funciones antes de actualizar `atlas.sum`. Publicar en el mismo cambio el esquema, la revisión Atlas, las consultas y la salida sqlc. Ver las [convenciones de migración](convenciones-postgresql.md).
 
 **Rendimiento desde la primera consulta.** Documentar el filtro, el orden, la cardinalidad y el índice que soporta cada acceso importante. Justificar un índice nuevo o la reutilización de uno existente. Para la última unidad, revisar la clave por ubicación y SKU y la escritura condicional. Para reportes, comprobar que las líneas y los pagos se agreguen antes de unirlos. Comparar planes en bases desechables con datos crecientes y desiguales. Medir llamadas por venta, p95, p99, bloqueos y tiempo de espera por conexión. Un recorrido secuencial puede ser válido si se lee gran parte de la tabla.
 

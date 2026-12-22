@@ -6,7 +6,7 @@ tmp_dir = "tmp"
   cmd = "go build -o ./tmp/api.exe ./cmd/api"
   entrypoint = ["./tmp/api.exe"]
   include_ext = ["go"]
-  exclude_dir = ["tmp", ".bin", "migrations", "ent"]
+  exclude_dir = ["tmp", ".bin", "migrations"]
   stop_on_error = true
 
 [misc]

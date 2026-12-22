@@ -1,6 +1,6 @@
-# Compara el DDL de ent/schema con migrations/ en un PostgreSQL desechable de Docker (task migrate:diff).
+# Compara schema/ con migrations/ en un PostgreSQL desechable de Docker (task migrate:diff).
 env "diff" {
-  src = "file://tmp/schema.sql"
+  src = "file://schema"
   dev = "docker://postgres/17.12-alpine/dev?search_path=public"
   migration {
     dir = "file://migrations"
