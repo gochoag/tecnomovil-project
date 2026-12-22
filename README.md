@@ -52,6 +52,7 @@ Los comandos son iguales en Windows, Linux y macOS. Las tres usan los mismos pue
 | `task migrate:diff -- nombre_del_cambio` | Crea la migración de lo que cambió en `backend/ent/schema` |
 | `task migrate` | Aplica las migraciones pendientes. `task dev` y `task api` ya lo hacen al arrancar |
 | `task gen` | Regenera el código de sqlc desde los `query.sql` |
+| `task mock` | Enciende los dos servidores de los mocks: vista completa y varias pantallas |
 | `task check` | Formato, análisis, pruebas y compilación de las tres partes. Obligatorio antes de un PR |
 
 `backend/internal/modules/branches` sirve de ejemplo del recorrido completo. Un módulo nuevo añade su bloque en `backend/sqlc.yaml`.

@@ -2,9 +2,8 @@
 backend/.bin/
 backend/tmp/
 
-# Mocks sin aprobar (docs/inicio.md, sección 5)
-web/src/routes/design/
-pos/lib/design/
+# Mocks (docs/inicio.md, sección 5)
+/design/
 
 # Claude Code y material de trabajo de Impeccable
 .claude/settings.local.json

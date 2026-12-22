@@ -83,12 +83,30 @@ Levanta PostgreSQL y Mailpit en Docker, aplica las migraciones y arranca la API 
 
 ## 5. Mocks
 
-Los prototipos sin aprobar son código real en carpetas que git ignora. Así usan los componentes, los estilos y los datos de la API local sin otra configuración.
+Primero el prototipo: ninguna pantalla se programa sin un mock aprobado. Las reglas están en [`CLAUDE.md`](../CLAUDE.md#primero-el-prototipo).
 
-- **Web**: cada mock es una ruta en `web/src/routes/design/`. Por ejemplo, `web/src/routes/design/catalogo/+page.svelte` se ve en http://localhost:5173/design/catalogo con `task dev` encendido. Mientras se revisa se abren dos direcciones: la del mock, para verlo en escritorio, y la de un visor (`design/visor`) con tres `iframe` de 375, 768 y 1280 px. No se usa otro puerto: la API solo acepta el origen de la web.
-- **POS**: cada mock es un archivo en `pos/lib/design/` con su propio `main()`. Se abre con `task pos -- -d windows -t lib/design/venta.dart` y se revisa cambiando el tamaño de la ventana.
+```text
+design/                                  no se sube a git
+  web/WEB-001-2026-12-22-catalogo/       catálogo y administración
+    +page.svelte
+  pos/POS-001-2026-12-22-venta/          punto de venta
+    +page.svelte
+```
 
-Al aprobar un mock, su código pasa al proyecto y se borra de la carpeta. `task check` en tu equipo también revisa los mocks; el CI no los ve.
+Cada carpeta lleva el identificador, la fecha de creación y el nombre de la pantalla. Dentro van páginas de Svelte que importan los componentes reales con `#lib/…`.
+
+```sh
+task mock
+```
+
+Crea `design/` si falta y enciende los dos servidores temporales. La dirección de un mock es la de su carpeta:
+
+| Servidor | Dirección de ejemplo |
+|---|---|
+| Vista completa | http://localhost:4500/web/WEB-001-2026-12-22-catalogo |
+| Varias pantallas a la vez | http://localhost:4501/web/WEB-001-2026-12-22-catalogo |
+
+Los cambios se ven al guardar, sin reiniciar. Para usar datos reales, `API_URL` apunta a la API local, que debe estar encendida (`task dev`). Los servidores se apagan con Ctrl+C, solo cuando el mock queda aprobado.
 
 ## 6. Cómo se trabaja
 
@@ -97,7 +115,7 @@ Cada paso del proyecto (una pantalla, una ruta, un arreglo) sigue este orden:
 1. **Sesión nueva de Claude Code por paso.** Una sesión larga relee todo su historial en cada mensaje.
 2. **Rama desde `develop`**, que crea la persona: `feat/…`, `fix/…`, `refactor/…` o `chore/…`.
 3. **Plan y confirmación.** La IA lee la parte de `docs/` que indica la tabla de `CLAUDE.md`, revisa el catálogo antes de crear algo y muestra el plan del paso. No crea archivos hasta que la persona lo confirma.
-4. **Mock, si es una pantalla.** Antes del plan carga las skills `impeccable`, `emil-design-eng` y `ui-ux-pro-max`, arma el mock (sección 5) y lo muestra en los tamaños que pide `CLAUDE.md`. Se pasa al proyecto cuando la persona lo aprueba.
+4. **Mock, si es una pantalla.** Antes del plan carga las skills `impeccable`, `emil-design-eng` y `ui-ux-pro-max`, arma el mock y lo muestra en sus dos servidores (sección 5). Aplica los cambios con los servidores encendidos y vuelve a preguntar, hasta que la persona lo aprueba. Entonces los apaga y pasa el mock al proyecto.
 5. **Código.** Si toca una tabla, primero `backend/ent/schema`, luego `task migrate:diff -- nombre_del_cambio` y luego la consulta con `task gen`. El contrato OpenAPI sale del código. Rige `ponytail`.
 6. **Pruebas y jurado.** Toda prueba nueva o modificada la audita un subagente independiente, hasta que no queden hallazgos.
 7. **`task check`.**

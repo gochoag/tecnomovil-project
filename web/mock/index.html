@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="es">
+	<head>
+		<meta charset="utf-8" />
+		<title>Mock en varias pantallas</title>
+		<style>
+			body { margin: 24px; font: 16px system-ui; background: #e8e8e8; }
+			main { display: flex; flex-wrap: wrap; gap: 24px; }
+			figure { margin: 0; }
+			iframe { display: block; border: 1px solid #888; background: #fff; }
+		</style>
+	</head>
+	<body>
+		<h1></h1>
+		<main></main>
+		<script type="module">
+			// La dirección es la misma del mock en la vista completa, con otro puerto.
+			const path = location.pathname.replace(/\/$/, '');
+			const screens = path.startsWith('/pos/')
+				? { 'Windows': [1366, 768], 'Android': [360, 800] }
+				: { 'Móvil': [375, 812], 'Tablet': [768, 1024], 'Escritorio': [1280, 800], 'Laptop baja': [1366, 620] };
+			document.querySelector('h1').textContent = path.split('/').pop() || 'Falta el mock en la dirección: /web/WEB-001-…';
+			for (const [name, [width, height]] of path ? Object.entries(screens) : []) {
+				const figure = document.createElement('figure');
+				const caption = document.createElement('figcaption');
+				caption.textContent = `${name} · ${width} × ${height}`;
+				const frame = Object.assign(document.createElement('iframe'), { src: `http://localhost:4500${path}`, title: name, width, height });
+				figure.append(caption, frame);
+				document.querySelector('main').append(figure);
+			}
+		</script>
+	</body>
+</html>

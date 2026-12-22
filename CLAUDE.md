@@ -20,7 +20,7 @@ Sistema para una tienda de celulares con varias sucursales: monorepo con backend
 
 ## Forma de trabajo
 - **Primera vez en un equipo, o si `task doctor` falla**: usa la skill `preparar-entorno` (`docs/inicio.md`).
-- **Una sesión nueva de Claude por paso**: una sesión larga relee todo su historial en cada mensaje. No se instalan herramientas de índice de código (CodeGraph, Serena y similares).
+- **Una sesión nueva de Claude por paso**: una sesión larga relee todo su historial en cada mensaje. Claude recomienda cuándo abrirla, sin esperar a que se lo pidan: al terminar un paso, al cambiar de tema o cuando una tarea no necesita esta conversación, y entrega el encargo ya escrito. No se instalan herramientas de índice de código (CodeGraph, Serena y similares).
 - Pasos pequeños y revisables: muestra el plan del paso y espera confirmación antes de crear archivos.
 - Ediciones puntuales; no reescribas documentos ni archivos enteros cuando basta un cambio local.
 - **Comentarios**: breves y para el equipo. Solo el porqué que el código no muestra. Nunca dirigidos al lector ni explicativos tipo tutorial. Al agregar líneas a un archivo existente, seguir su estilo.
@@ -49,16 +49,28 @@ Solo lista lo que ya existe. Quien crea una pieza compartida agrega su línea en
 | Dirección de la API en el POS | `apiUrl` de `pos/lib/main.dart` |
 
 ## Diseño de interfaces
-- **Responsive siempre**. Toda pantalla y todo mock se revisa con capturas de cada tamaño, sin desplazamiento horizontal y con lo último de cada barra o panel fijo dentro de la pantalla, en cada estado (abierto, plegado, con menús):
-  - **Web**: móvil (375 px), tablet (768 px), escritorio (1280 px o más) y una laptop de poca altura (1366 × 620).
-  - **POS**: ventana de Windows de 1366 × 768 y Android de 360 dp de ancho, hasta que la casilla A05 fije los equipos reales.
+### Cada superficie tiene su finalidad
+- **Web** (`web/`): el catálogo público y la administración. Se diseña completa para todas las pantallas: ninguna función se quita en móvil porque exista el POS. La disposición cambia con el tamaño, no solo se encoge; por ejemplo, la barra lateral de escritorio pasa a ser una barra inferior en móvil.
+- **POS** (`pos/`): vender y cobrar en el mostrador, en Windows y Android. No repite la administración de la web.
+
+### Primero el prototipo
+Ninguna pantalla nueva o rediseñada se programa sin un mock aprobado por la persona. Vale para la web y para el POS.
+1. **Plan** con las skills de diseño, cargadas antes de proponerlo: `impeccable` (contexto, brief y piso de calidad), `emil-design-eng` (interacción y movimiento) y `ui-ux-pro-max` (UX y accesibilidad, con guías de Svelte y de Flutter). Al programar rige `ponytail`. Los cuatro son plugins del proyecto (`.claude/settings.json`).
+2. **Mock con identificador y fecha**, en su carpeta de `design/`: `design/web/WEB-001-2026-12-22-catalogo/` o `design/pos/POS-001-2026-12-22-venta/`. El número sigue al último de esa carpeta y la fecha es la de creación. `design/` está en `.gitignore`.
+3. **Dos servidores temporales**, con `task mock`: uno con la vista completa (http://localhost:4500) y otro con varias pantallas a la vez (http://localhost:4501). Claude los enciende y da las dos direcciones del mock.
+4. **Cambios**: si la persona pide cambios, se aplican a ese mismo mock con los servidores encendidos, y Claude vuelve a preguntar si lo aprueba. Se repite las veces que haga falta.
+5. **Aprobación**: la da solo la persona, de forma explícita. Claude nunca da un mock por aprobado. Solo entonces se apagan los servidores y se pasa al proyecto. El PR cita el identificador y la fecha del mock.
+
+Los mocks usan los componentes reales de la web y los datos de la API local; nunca un HTML suelto. Los del POS también se hacen en Svelte, para cambiarlos rápido, y al aprobarse se programan con widgets de Flutter. Las reglas visuales aprobadas irán en `DESIGN.md`, que nace con el primer mock aprobado.
+
+### Reglas de toda pantalla
+- **Tamaños que se revisan**, en cada estado (abierto, plegado, con menús), sin desplazamiento horizontal y con lo último de cada barra o panel fijo dentro de la pantalla:
+  - Web: móvil (375 px), tablet (768 px), escritorio (1280 px o más) y laptop de poca altura (1366 × 620).
+  - POS: Windows de 1366 × 768 y Android de 360 dp de ancho, hasta que la casilla A05 fije los equipos reales.
 - **Cada campo responde a quien escribe**: uno de números no acepta letras, y uno con límite de caracteres dice cuántos quedan.
 - **Usabilidad**: áreas táctiles de al menos 44 px en la web y 48 dp en el POS, contraste WCAG AA, navegación por teclado con foco visible, y nada que dependa solo de pasar el mouse.
 - **En el POS**, el lector de códigos escribe como un teclado: el foco vuelve al campo de escaneo después de cada acción. Nunca se muestra éxito antes de guardar la operación.
 - **Confirmar antes de acciones con consecuencias**: cerrar sesión, descartar, borrar, desactivar o cualquier cambio que no se deshace con un clic o que afecta a otras personas pide confirmación en un diálogo, siempre el mismo componente compartido de cada cliente. Lo reversible y sin pérdida se guarda sin preguntar y lo avisa.
-- **Cada mock se planea con las skills de diseño**, cargadas antes de proponer el plan: `impeccable` (contexto, brief y piso de calidad), `emil-design-eng` (interacción y movimiento) y `ui-ux-pro-max` (UX y accesibilidad, con guías de Svelte y de Flutter); al programar rige `ponytail`. Los cuatro son plugins del proyecto (`.claude/settings.json`). En el POS, sus recetas de CSS se traducen a widgets y al tema de Flutter.
-- **Los mocks son código real sin aprobar**, ignorado por git: rutas en `web/src/routes/design/` y pantallas en `pos/lib/design/`, con los componentes reales y los datos de la API local; nunca un HTML suelto que imita la aplicación (`docs/inicio.md`, sección 5).
-- Las reglas visuales aprobadas irán en `DESIGN.md`, que nace con el primer diseño aprobado.
 
 ## Comandos
 | Comando | Qué hace |
@@ -69,6 +81,7 @@ Solo lista lo que ya existe. Quien crea una pieza compartida agrega su línea en
 | `task services` / `task api` / `task web` | lo mismo, una consola por parte y con el PostgreSQL del equipo. La API lee `backend/.env` |
 | `task worker` | el trabajador |
 | `task pos -- -d windows` | el POS en el dispositivo elegido |
+| `task mock` | los dos servidores temporales de los mocks de `design/`: vista completa (4500) y varias pantallas (4501) |
 | `task db` / `task down` | levanta y migra el PostgreSQL de Docker / detiene todos los contenedores |
 | `task vps` | ensayo local de la imagen de producción |
 | `task migrate:diff -- nombre` | crea la migración de lo que cambió en `backend/ent/schema` y regenera sqlc |
@@ -79,6 +92,7 @@ Solo lista lo que ya existe. Quien crea una pieza compartida agrega su línea en
 
 - `task check:backend` necesita Docker encendido.
 - **El `task dev` es de la persona**: nunca se detiene ni se levanta otro. Antes de levantar algo, se mira si 5173 y 8090 ya responden.
+- **Los de `task mock` son temporales**: los enciende Claude para cada mock y se apagan solo cuando la persona lo aprueba. Conviven con `task dev`.
 - Web con **pnpm** (versión fijada en `packageManager`); nunca npm ni yarn.
 - Air, sqlc, Atlas y lefthook llegan solos, con la versión fijada en `Taskfile.yml`; no se instalan a mano.
 

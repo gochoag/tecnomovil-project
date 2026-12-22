@@ -98,6 +98,30 @@ tasks:
     interactive: true
     cmd: flutter run {{.CLI_ARGS}}
 
+  mock:
+    desc: "Mocks de design/: vista completa (http://localhost:4500) y varias pantallas (http://localhost:4501)"
+    cmds:
+      - mkdir -p design/web design/pos
+      # Sin SSR, como la web.
+      - cp web/src/routes/+layout.ts design/+layout.ts
+      - task: mock:run
+
+  mock:run:
+    internal: true
+    deps: [mock:full, mock:screens]
+
+  mock:full:
+    internal: true
+    dir: web
+    env:
+      API_URL: http://localhost:4500/api
+    cmd: node node_modules/vite/bin/vite.js dev --config mock/full.config.ts
+
+  mock:screens:
+    internal: true
+    dir: web
+    cmd: node node_modules/vite/bin/vite.js dev mock --port 4501 --strictPort
+
   # 2. Desarrollo coordinado, con el PostgreSQL de Docker (deploy/deploy-dev/.env)
 
   dev:
