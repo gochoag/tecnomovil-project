@@ -2,6 +2,9 @@
 backend/.bin/
 backend/tmp/
 
+# Descripción del PR, antes de abrirlo
+/.pr.md
+
 # Mocks (docs/inicio.md, sección 5)
 /design/
 

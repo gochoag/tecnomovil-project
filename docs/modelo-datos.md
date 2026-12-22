@@ -1,12 +1,13 @@
 # Tecnomóvil · Modelo de datos
 
-**Aprobado** · 22 de diciembre de 2026. Son 46 tablas en 11 archivos. El detalle de cada columna está en `backend/schema`, un archivo por módulo. Aquí están las decisiones, las relaciones y las reglas.
+**Aprobado** · 22 de diciembre de 2026. Son 49 tablas en 11 archivos. El detalle de cada columna está en `backend/schema`, un archivo por módulo. Aquí están las decisiones, las relaciones y las reglas.
 
 ## 1. Lo que decidió la tienda
 
 | Tema | Decisión | Efecto en las tablas |
 |---|---|---|
-| Puestos | Dueña o dueño, cajero y empleado. No hay administrador. Todos venden y cobran. Solo el cajero abre la caja, anota retiros y la cierra. | `employees.is_owner` y un puesto por sucursal en `employee_branches` (`cashier`, `seller`). |
+| Puestos | Dueña o dueño, cajero y empleado. No hay administrador. Todos venden y cobran. La caja la abren y la cierran, y anotan sus retiros, el cajero y la dueña o el dueño; el empleado no. | `employees.is_owner` y un puesto por sucursal en `employee_branches`. |
+| Permisos | La dueña o el dueño crea puestos y cambia sus permisos desde una pantalla. Los costes, las aprobaciones y las personas no se delegan. El detalle está en [accesos](accesos.md). | `roles`, `permissions` y `role_permissions`. |
 | Aprobaciones | Las devoluciones y los cambios los aprueba solo la dueña o el dueño. | `sale_returns.approved_by_id` obligatorio. |
 | Sucursales | Cada persona trabaja solo en las que tiene asignadas. | `employee_branches`. |
 | Costes | Los ve solo la dueña o el dueño. | `variant_costs` y `sale_line_costs`, aparte del precio y de la venta. |
@@ -54,6 +55,9 @@ erDiagram
   branches ||--o{ devices : "usa"
   branches ||--o{ employee_branches : "asigna"
   employees ||--o{ employee_branches : "trabaja en"
+  roles ||--o{ employee_branches : "define"
+  roles ||--o{ role_permissions : "tiene"
+  permissions ||--o{ role_permissions : "se da en"
   employees ||--o{ sessions : "ingresa con"
   devices |o--o{ sessions : "abre"
   branches {
@@ -75,13 +79,21 @@ erDiagram
   employees {
     text username UK
     text password_hash
+    timestamptz temporary_password_expires_at "nulo: clave definitiva"
     text pin_hash
     boolean is_owner
   }
   employee_branches {
     bigint employee_id PK
     bigint branch_id PK
-    text role "cashier, seller"
+    bigint role_id FK
+  }
+  roles {
+    text code UK "solo los iniciales: cashier, seller"
+    text name UK
+  }
+  permissions {
+    text code PK
   }
   sessions {
     bytea token_hash UK
@@ -93,8 +105,9 @@ erDiagram
 ```
 
 - **La base protege**: un puesto por persona y sucursal, un equipo activo siempre con credencial, una zona de venta y una de inspección por sucursal, y una huella de 32 bytes en lugar de la credencial del equipo o de la sesión. De la clave y el PIN también se guarda solo la huella; eso lo cuida el servicio.
-- **Permisos**: qué puede hacer cada puesto se define una vez en Go. No hay pantalla para cambiarlo; si hiciera falta, se agregan tablas sin tocar estas.
-- **Índices**: `employee_branches_branch_idx` (personal de una sucursal), `sessions_active_employee_idx` y `sessions_active_device_idx` (revocar todo lo abierto de una persona o de un equipo perdido).
+- **Permisos**: Go comprueba cada código y la tabla dice qué puesto lo tiene. La lista de `permissions` solo cambia con una migración: el rol de la API no puede escribirla.
+- **Intentos fallidos**: la clave y el PIN se cuentan y se bloquean por separado.
+- **Índices**: `employee_branches_branch_idx` (personal de una sucursal), `employee_branches_role_idx` (personas con un puesto), `sessions_active_employee_idx` y `sessions_active_device_idx` (revocar todo lo abierto de una persona o de un equipo perdido).
 
 ### 3.2 Catálogo
 

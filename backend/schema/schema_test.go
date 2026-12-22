@@ -3,6 +3,8 @@ package schema_test
 
 import (
 	"errors"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/google/uuid"
@@ -18,7 +20,7 @@ type shop struct {
 	centro, norte                 int64
 	shelf, inspection             int64 // zonas de Centro
 	pc, pcNorte                   int64
-	ana                           int64
+	ana, seller                   int64 // seller es el puesto Empleado
 	saleOp, freeOp                int64 // freeOp aún no tiene efectos
 	product                       int64
 	mica, phone, otherPhone       int64
@@ -40,6 +42,7 @@ const (
 	imei1         = "356000000000011"
 	imei2         = "356000000000029"
 	spareIMEI     = "356000000000037"
+	newJob        = "INSERT INTO employee_branches (employee_id, branch_id, role_id) VALUES ($1, $2, $3)"
 	newLine       = "INSERT INTO sale_lines (sale_id, line_no, product_variant_id, tracking, inventory_unit_id, imei, bundle_id, tax_rate, quantity, unit_price_minor, net_minor, tax_minor, total_minor, description, warranty_days) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, 'Prueba', 0)"
 	newSale       = "INSERT INTO sales (branch_id, cash_shift_id, device_id, sold_by_id, net_minor, tax_minor, total_minor, occurred_at) VALUES ($1, $2, $3, $4, $5, $6, $7, now())"
 	newShift      = "INSERT INTO cash_shifts (branch_id, cash_register_id, business_date, opening_minor, opened_by_id, opened_at) VALUES ($1, $2, '2026-12-22', 2000, $3, now())"
@@ -93,7 +96,8 @@ func newShop(t *testing.T, tx pgx.Tx) shop {
 	s.pc = add("INSERT INTO devices (branch_id, code, name, platform) VALUES ($1, 'ZZT1', 'PC', 'windows')", s.centro)
 	s.pcNorte = add("INSERT INTO devices (branch_id, code, name, platform) VALUES ($1, 'ZZT2', 'PC', 'windows')", s.norte)
 	s.ana = add("INSERT INTO employees (full_name, username, password_hash) VALUES ('Ana', 'esquema.ana', 'x')")
-	exec("INSERT INTO employee_branches (employee_id, branch_id, role) VALUES ($1, $2, 'cashier')", s.ana, s.centro)
+	s.seller = find("SELECT id FROM roles WHERE code = 'seller'")
+	exec(newJob, s.ana, s.centro, find("SELECT id FROM roles WHERE code = 'cashier'"))
 	s.saleOp = add(newOp, uuid.New(), s.centro, s.pc, s.ana)
 	s.freeOp = add(newOp, uuid.New(), s.centro, s.pc, s.ana)
 
@@ -191,8 +195,19 @@ func TestRejects(t *testing.T) {
 		stmts            []stmt
 	}{
 		// Sucursales y accesos
-		{"dos puestos en una sucursal", "employee_branches_pkey", []stmt{q("INSERT INTO employee_branches (employee_id, branch_id, role) VALUES ($1, $2, 'seller')", s.ana, s.centro)}},
-		{"puesto que no existe", "employee_branches_role_check", []stmt{q("INSERT INTO employee_branches (employee_id, branch_id, role) VALUES ($1, $2, 'admin')", s.ana, s.norte)}},
+		{"dos puestos en una sucursal", "employee_branches_pkey", []stmt{q(newJob, s.ana, s.centro, s.seller)}},
+		{"puesto que no existe", "employee_branches_role_id_fkey", []stmt{q(newJob, s.ana, s.norte, 0)}},
+		{"borrar un puesto con personas", "employee_branches_role_id_fkey", []stmt{q("DELETE FROM roles WHERE code = 'cashier'")}},
+		{"dos puestos con el mismo nombre", "roles_name_uidx", []stmt{
+			q("INSERT INTO roles (name) VALUES ('Esquema Bodeguero')"),
+			q("INSERT INTO roles (name) VALUES ('ESQUEMA BODEGUERO')"),
+		}},
+		{"puesto sin nombre", "roles_name_check", []stmt{q("INSERT INTO roles (name) VALUES (' ')")}},
+		{"dos puestos iniciales con el mismo código", "roles_code_key", []stmt{q("INSERT INTO roles (code, name) VALUES ('cashier', 'Esquema')")}},
+		{"usuario con mayúsculas", "employees_username_check", []stmt{q("UPDATE employees SET username = 'Esquema.Ana' WHERE id = $1", s.ana)}},
+		{"usuario de dos letras", "employees_username_check", []stmt{q("UPDATE employees SET username = 'an' WHERE id = $1", s.ana)}},
+		{"permiso que el programa no conoce", "role_permissions_permission_code_fkey", []stmt{q("INSERT INTO role_permissions (role_id, permission_code) VALUES ($1, 'schema.unknown')", s.seller)}},
+		{"intentos de PIN negativos", "employees_failed_attempts_check", []stmt{q("UPDATE employees SET pin_failed_attempts = -1 WHERE id = $1", s.ana)}},
 		{"dos zonas de venta en una sucursal", "stock_locations_branch_id_kind_key", []stmt{q("INSERT INTO stock_locations (branch_id, kind) VALUES ($1, 'sellable')", s.centro)}},
 		{"equipo activo sin credencial", "devices_active_credential_check", []stmt{q("UPDATE devices SET status = 'active' WHERE id = $1", s.pc)}},
 		{"credencial de equipo sin huella", "devices_credential_hash_check", []stmt{q("UPDATE devices SET credential_hash = 'clave' WHERE id = $1", s.pc)}},
@@ -373,7 +388,8 @@ func TestAccepts(t *testing.T) {
 		name  string
 		stmts []stmt
 	}{
-		{"la misma persona con otro puesto en otra sucursal", []stmt{q("INSERT INTO employee_branches (employee_id, branch_id, role) VALUES ($1, $2, 'seller')", s.ana, s.norte)}},
+		{"la misma persona con otro puesto en otra sucursal", []stmt{q(newJob, s.ana, s.norte, s.seller)}},
+		{"puesto creado por la tienda", []stmt{q("INSERT INTO roles (name) VALUES ('Esquema Bodeguero')")}},
 		{"equipo activo con la huella de su credencial", []stmt{q("UPDATE devices SET status = 'active', credential_hash = sha256('clave') WHERE id = $1", s.pc)}},
 		{"open box sin garantía", []stmt{q(newVariant, s.product, "ESQUEMA-OB", "open_box", "unit", 0)}},
 		{"dos open box iguales con su propio precio", []stmt{
@@ -472,8 +488,8 @@ func TestAccepts(t *testing.T) {
 	}
 }
 
-// El historial solo se agrega, incluso con acceso directo a la base con el rol de la API.
-func TestHistoryIsAppendOnly(t *testing.T) {
+// Lo que el rol de la API no puede hacer ni con acceso directo a la base: cambiar el historial o inventar permisos.
+func TestForbiddenToTheAPI(t *testing.T) {
 	tx := dbtest.Begin(t)
 	newShop(t, tx)
 	if _, err := tx.Exec(t.Context(), "INSERT INTO audit_log (action, entity_type, outcome) VALUES ('sale.confirm', 'sale', 'succeeded')"); err != nil {
@@ -483,6 +499,7 @@ func TestHistoryIsAppendOnly(t *testing.T) {
 		"UPDATE inventory_movements SET note = 'x'", "DELETE FROM inventory_movements", "TRUNCATE inventory_movements",
 		"UPDATE cash_movements SET note = 'x'", "DELETE FROM cash_movements", "TRUNCATE cash_movements",
 		"UPDATE audit_log SET reason = 'x'", "DELETE FROM audit_log", "TRUNCATE audit_log",
+		"INSERT INTO permissions (code) VALUES ('schema.test')", "UPDATE permissions SET code = 'schema.test'", "DELETE FROM permissions", "TRUNCATE permissions",
 	} {
 		t.Run(sql, func(t *testing.T) {
 			var pgErr *pgconn.PgError
@@ -535,10 +552,53 @@ func TestConventions(t *testing.T) {
 	}
 }
 
+// La migración pasa el puesto de cada persona del texto a su fila. Se ejecuta sobre tablas temporales, porque el
+// rol de la API no puede crear otras.
+func TestRolesMigration(t *testing.T) {
+	files, err := filepath.Glob("../migrations/*_roles_and_sign_in.sql")
+	if err != nil || len(files) != 1 {
+		t.Fatalf("migración: %v, %v", files, err)
+	}
+	migration, err := os.ReadFile(files[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	tx := dbtest.Begin(t)
+	for _, sql := range []string{
+		"SET LOCAL search_path = pg_temp",
+		"CREATE TABLE employees (failed_attempts integer NOT NULL, CONSTRAINT employees_failed_attempts_check CHECK (failed_attempts >= 0))",
+		"CREATE TABLE employee_branches (employee_id bigint, role text NOT NULL, CONSTRAINT employee_branches_role_check CHECK (role IN ('cashier', 'seller')))",
+		"INSERT INTO employees VALUES (3)",
+		"INSERT INTO employee_branches VALUES (1, 'cashier'), (2, 'seller'), (3, 'cashier')",
+		string(migration),
+	} {
+		if _, err := tx.Exec(t.Context(), sql); err != nil {
+			t.Fatalf("%s: %v", sql, err)
+		}
+	}
+	var got string
+	if err := tx.QueryRow(t.Context(), `
+		SELECT string_agg(b.employee_id || '=' || r.name, ' ' ORDER BY b.employee_id)
+		FROM employee_branches b JOIN roles r ON r.id = b.role_id`).Scan(&got); err != nil {
+		t.Fatal(err)
+	}
+	if want := "1=Cajero 2=Empleado 3=Cajero"; got != want {
+		t.Errorf("puestos = %q, se esperaba %q", got, want)
+	}
+	// Aquí y no en TestRejects: en las tablas reales, la API no puede agregar permisos.
+	if _, err := tx.Exec(t.Context(), "GRANT INSERT ON permissions TO CURRENT_USER"); err != nil {
+		t.Fatal(err)
+	}
+	var pgErr *pgconn.PgError
+	if err := run(t, tx, []stmt{q("INSERT INTO permissions VALUES ('esquema.valido')"), q("INSERT INTO permissions VALUES ('sin_modulo')")}); !errors.As(err, &pgErr) || pgErr.ConstraintName != "permissions_code_check" {
+		t.Errorf("permiso sin módulo: %v", err)
+	}
+}
+
 // Los catálogos con los que la tienda puede cobrar el primer día.
 func TestInitialCatalogs(t *testing.T) {
 	tx := dbtest.Begin(t)
-	var rates, methods string
+	var rates, methods, roles string
 	if err := tx.QueryRow(t.Context(), `
 		SELECT string_agg(c.code || '=' || r.rate, ' ' ORDER BY c.code)
 		FROM tax_classes c JOIN tax_rates r ON r.tax_class_id = c.id
@@ -555,5 +615,12 @@ func TestInitialCatalogs(t *testing.T) {
 	}
 	if want := "cash=cash exchange=exchange transfer=transfer"; methods != want {
 		t.Errorf("métodos = %q, se esperaba %q", methods, want)
+	}
+	if err := tx.QueryRow(t.Context(), `
+		SELECT string_agg(code, ' ' ORDER BY code) FROM roles WHERE code IS NOT NULL`).Scan(&roles); err != nil {
+		t.Fatal(err)
+	}
+	if want := "cashier seller"; roles != want {
+		t.Errorf("puestos = %q, se esperaba %q", roles, want)
 	}
 }

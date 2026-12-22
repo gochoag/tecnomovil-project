@@ -8,6 +8,9 @@ import (
 
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/danielgtaylor/huma/v2/adapters/humago"
+
+	"github.com/gochoag/tecnomovil-project/backend/internal/platform/correlation"
+	"github.com/gochoag/tecnomovil-project/backend/internal/workflows/access"
 )
 
 // Pinger comprueba que la base responde.
@@ -22,22 +25,43 @@ type readyOutput struct {
 }
 
 // New construye las rutas. webOrigin es el único origen de navegador admitido.
-func New(db Pinger, webOrigin string) http.Handler {
+func New(db Pinger, svc *access.Service, webOrigin string) http.Handler {
+	// Un sitio ajeno no puede usar la cookie de quien ya ingresó. El POS no es un navegador y pasa.
+	csrf := http.NewCrossOriginProtection()
+	if err := csrf.AddTrustedOrigin(webOrigin); err != nil {
+		panic("WEB_ORIGIN: " + err.Error())
+	}
+	csrf.SetDenyHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		writeError(w, r, http.StatusInternalServerError, errCrossOrigin)
+	}))
+
 	mux := http.NewServeMux()
-	api := humago.New(mux, huma.DefaultConfig("Tecnomóvil API", "0.1.0"))
+	config := huma.DefaultConfig("Tecnomóvil API", "0.1.0")
+	config.Components.SecuritySchemes = map[string]*huma.SecurityScheme{
+		sessionCookie: {Type: "apiKey", In: "cookie", Name: sessionCookie},
+	}
+	api := humago.New(mux, config)
+	registerSession(api, svc, webOrigin)
 
 	huma.Get(api, "/ready", func(ctx context.Context, _ *struct{}) (*readyOutput, error) {
 		ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 		defer cancel()
 		if err := db.Ping(ctx); err != nil {
-			return nil, huma.Error503ServiceUnavailable("database_unavailable")
+			return nil, errDatabaseUnavailable
 		}
 		out := &readyOutput{}
 		out.Body.Status = "ready"
 		return out, nil
 	})
 
-	return cors(webOrigin, mux)
+	return correlate(cors(webOrigin, csrf.Handler(unmatched(mux))))
+}
+
+// correlate da a cada petición su identificador. El del cliente no se acepta: podría repetir uno ajeno.
+func correlate(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		next.ServeHTTP(w, r.WithContext(correlation.Start(r.Context())))
+	})
 }
 
 // cors permite a la web, publicada en otro dominio, llamar a la API.
@@ -46,6 +70,7 @@ func cors(origin string, next http.Handler) http.Handler {
 		w.Header().Add("Vary", "Origin")
 		if r.Header.Get("Origin") == origin {
 			w.Header().Set("Access-Control-Allow-Origin", origin)
+			w.Header().Set("Access-Control-Allow-Credentials", "true")
 			if r.Method == http.MethodOptions && r.Header.Get("Access-Control-Request-Method") != "" {
 				w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE")
 				w.Header().Set("Access-Control-Allow-Headers", "Content-Type")
