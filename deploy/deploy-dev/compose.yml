@@ -1,0 +1,69 @@
+# task dev y task services usan postgres y mailpit. El perfil vps (task vps) añade la imagen de producción.
+name: tecnomovil-dev
+
+x-backend: &backend
+  profiles: [vps]
+  image: tecnomovil-backend:local
+  build: ../../backend
+  user: "10001:10001"
+  read_only: true
+  tmpfs: [/tmp]
+  security_opt: ["no-new-privileges:true"]
+  cap_drop: [ALL]
+  environment:
+    DATABASE_URL: postgresql://tecnomovil_app:tecnomovil@postgres:5432/tecnomovil?sslmode=disable
+    MIGRATIONS_DATABASE_URL: postgresql://tecnomovil_owner:tecnomovil@postgres:5432/tecnomovil?sslmode=disable
+    WEB_ORIGIN: http://localhost:5173
+
+services:
+  postgres:
+    build: postgres
+    environment:
+      POSTGRES_PASSWORD: tecnomovil
+    ports:
+      - "127.0.0.1:5434:5432" # 5432 queda para el PostgreSQL de tu equipo
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      # Por TCP: mientras corre init.sql, PostgreSQL solo escucha en el socket.
+      test: ["CMD", "pg_isready", "-q", "-h", "127.0.0.1", "-d", "tecnomovil"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+
+  mailpit:
+    image: axllent/mailpit:v1.35.1
+    ports:
+      - "127.0.0.1:1026:1025" # SMTP
+      - "127.0.0.1:8026:8025" # bandeja web
+
+  migrate:
+    <<: *backend
+    command: ["/app/atlas", "migrate", "apply", "--env", "apply"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  app:
+    <<: *backend
+    ports:
+      - "127.0.0.1:8090:8000"
+    healthcheck: &health
+      test: ["CMD", "/app/api", "-health"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+    depends_on: &migrated
+      migrate:
+        condition: service_completed_successfully
+
+  worker:
+    <<: *backend
+    command: ["/app/worker"]
+    healthcheck:
+      <<: *health
+      test: ["CMD", "/app/worker", "-health"]
+    depends_on: *migrated
+
+volumes:
+  pgdata:

@@ -1,0 +1,210 @@
+version: "3"
+
+vars:
+  COMPOSE: docker compose -f deploy/deploy-dev/compose.yml
+  # Herramientas con versión fija: nadie las instala a mano.
+  AIR: go run github.com/air-verse/air@v1.68.0
+  SQLC: go run github.com/sqlc-dev/sqlc/cmd/sqlc@v1.31.1
+  ATLAS_VERSION: v1.4.7
+  ATLAS: .bin/atlas-{{.ATLAS_VERSION}}{{exeExt}}
+  # Base del PostgreSQL de Docker. Para la de tu equipo, añade DOTENV=backend/.env a la tarea.
+  DOTENV: '{{.DOTENV | default "deploy/deploy-dev/.env"}}'
+
+tasks:
+  default:
+    silent: true
+    cmd: task --list
+
+  setup:
+    desc: "Primera vez: crea los .env que falten e instala las dependencias"
+    cmds:
+      - test -f backend/.env || cp backend/.env.example backend/.env
+      - test -f deploy/deploy-dev/.env || cp deploy/deploy-dev/.env.example deploy/deploy-dev/.env
+      - task: setup:deps
+
+  setup:deps:
+    internal: true
+    deps: [atlas:install, setup:backend, setup:web, setup:pos]
+
+  setup:backend:
+    internal: true
+    dir: backend
+    cmd: go mod download
+
+  setup:web:
+    internal: true
+    dir: web
+    cmd: pnpm install --frozen-lockfile
+
+  setup:pos:
+    internal: true
+    dir: pos
+    cmd: flutter pub get
+
+  # 1. Consolas separadas, con el PostgreSQL de tu equipo (backend/.env)
+
+  services:
+    desc: "Consolas: solo los servicios auxiliares en Docker (Mailpit, http://localhost:8026)"
+    cmd: "{{.COMPOSE}} up -d --wait mailpit"
+
+  api:
+    desc: "Consolas: migra tu base local y arranca la API con recarga (http://localhost:8090/docs)"
+    cmds:
+      - task: migrate
+        vars: { DOTENV: backend/.env }
+      - task: api:run
+        vars: { DOTENV: backend/.env }
+
+  api:run:
+    internal: true
+    dir: backend
+    dotenv: ["{{.ROOT_DIR}}/{{.DOTENV}}"]
+    cmd: "{{.AIR}}"
+
+  worker:
+    desc: "Consolas: arranca el trabajador"
+    dir: backend
+    dotenv: ["{{.ROOT_DIR}}/{{.DOTENV}}"]
+    env:
+      HTTP_ADDR: 127.0.0.1:8092
+    cmd: go run ./cmd/worker
+
+  web:
+    desc: "Consolas: arranca la web con recarga (http://localhost:5173)"
+    dir: web
+    # Vite con node: en Windows pnpm es un .cmd y con Ctrl+C se queda preguntando.
+    cmd: node node_modules/vite/bin/vite.js dev
+
+  pos:
+    desc: "Arranca el POS en el dispositivo elegido: task pos -- -d windows"
+    dir: pos
+    interactive: true
+    cmd: flutter run {{.CLI_ARGS}}
+
+  # 2. Desarrollo coordinado, con el PostgreSQL de Docker (deploy/deploy-dev/.env)
+
+  dev:
+    desc: "Todo en una consola: PostgreSQL y Mailpit en Docker, migraciones, API y web con recarga"
+    cmds:
+      - task: db
+      - "{{.COMPOSE}} up -d --wait mailpit"
+      - task: dev:run
+
+  dev:run:
+    internal: true
+    deps: [api:run, web]
+
+  db:
+    desc: Levanta el PostgreSQL de Docker y aplica las migraciones
+    cmds:
+      - "{{.COMPOSE}} up -d --build --wait postgres"
+      - task: migrate
+
+  down:
+    desc: Detiene todos los contenedores. Los datos quedan en el volumen
+    cmd: "{{.COMPOSE}} --profile vps down"
+
+  # 3. VPS: ensayo local de la imagen de producción. El despliegue real está en deploy/deploy-produccion
+
+  vps:
+    desc: "Ensayo del VPS: imagen de producción con migrador, API y trabajador, y la web compilada"
+    cmds:
+      # Sin recrear, un arranque fallido por puerto ocupado deja la API sana pero sin red.
+      - "{{.COMPOSE}} --profile vps up -d --build --force-recreate --wait app worker"
+      - task: vps:web
+
+  vps:web:
+    internal: true
+    dir: web
+    env:
+      API_URL: http://localhost:8090
+    cmds:
+      - node node_modules/vite/bin/vite.js build
+      - node node_modules/vite/bin/vite.js preview
+
+  # Datos
+
+  migrate:
+    desc: Aplica las migraciones pendientes
+    dir: backend
+    deps: [atlas:install]
+    dotenv: ["{{.ROOT_DIR}}/{{.DOTENV}}"]
+    preconditions:
+      - sh: test -f "{{.ROOT_DIR}}/{{.DOTENV}}"
+        msg: "Falta {{.DOTENV}}. Ejecuta: task setup"
+    cmd: "{{.ATLAS}} migrate apply --env apply"
+
+  migrate:diff:
+    desc: "Crea la migración de lo que cambió en ent/schema: task migrate:diff -- add_products"
+    dir: backend
+    deps: [atlas:install]
+    cmds:
+      - mkdir -p tmp
+      - go run ./ent/ddl > tmp/schema.sql
+      - "{{.ATLAS}} migrate diff {{.CLI_ARGS}} --env diff"
+      - task: gen
+
+  atlas:
+    desc: "Cualquier otro comando de Atlas: task atlas -- migrate status --env apply"
+    dir: backend
+    deps: [atlas:install]
+    dotenv: ["{{.ROOT_DIR}}/{{.DOTENV}}"]
+    cmd: "{{.ATLAS}} {{.CLI_ARGS}}"
+
+  atlas:install:
+    internal: true
+    run: once
+    dir: backend
+    status:
+      - test -f {{.ATLAS}}
+    cmds:
+      - mkdir -p .bin
+      - curl -fsSL -o {{.ATLAS}}.tmp https://atlasbinaries.com/atlas/atlas-community-{{OS}}-{{ARCH}}-{{.ATLAS_VERSION}}{{exeExt}}
+      - chmod +x {{.ATLAS}}.tmp
+      - mv {{.ATLAS}}.tmp {{.ATLAS}}
+
+  gen:
+    desc: Regenera el código de sqlc
+    dir: backend
+    env: { CGO_ENABLED: "0" }
+    cmd: "{{.SQLC}} generate"
+
+  # Revisión
+
+  check:
+    desc: Lo que debe pasar antes de un Pull Request
+    deps: [check:backend, check:web, check:pos]
+
+  check:backend:
+    desc: "Backend: formato, vet, sqlc al día y pruebas contra el PostgreSQL de Docker"
+    cmds:
+      - task: db
+      - task: check:backend:run
+
+  check:backend:run:
+    internal: true
+    dir: backend
+    dotenv: ["{{.ROOT_DIR}}/{{.DOTENV}}"]
+    env: { CGO_ENABLED: "0" }
+    cmds:
+      - test -z "$(gofmt -l .)" || { gofmt -l .; echo "Falta gofmt en los archivos de arriba"; exit 1; }
+      - go vet ./...
+      - "{{.SQLC}} diff"
+      # Sin caché: Go no sabe si cambió la base.
+      - go test -count=1 ./...
+
+  check:web:
+    desc: "Web: tipos y compilación"
+    dir: web
+    env:
+      API_URL: http://localhost:8090
+    cmds:
+      - pnpm check
+      - node node_modules/vite/bin/vite.js build
+
+  check:pos:
+    desc: "POS: análisis y pruebas"
+    dir: pos
+    cmds:
+      - flutter analyze
+      - flutter test

@@ -1,0 +1,19 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "API (PostgreSQL local)",
+      "type": "go",
+      "request": "launch",
+      "program": "${workspaceFolder}/backend/cmd/api",
+      "envFile": "${workspaceFolder}/backend/.env"
+    },
+    {
+      "name": "API (PostgreSQL de task dev)",
+      "type": "go",
+      "request": "launch",
+      "program": "${workspaceFolder}/backend/cmd/api",
+      "envFile": "${workspaceFolder}/deploy/deploy-dev/.env"
+    }
+  ]
+}

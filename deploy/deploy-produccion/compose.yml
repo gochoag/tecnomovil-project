@@ -1,0 +1,44 @@
+# Reglas en la guía 02 de infra-vps-tecnomovil; se comprueban con herramientas/vps-check.
+# IMAGE, HOST_PORT y PROYECTO los pone el VPS al desplegar.
+x-backend: &backend
+  image: ${IMAGE}
+  user: "10001:10001"
+  env_file: /srv/apps/${PROYECTO}/.env
+  read_only: true
+  tmpfs: [/tmp]
+  pids_limit: 200
+  security_opt: ["no-new-privileges:true"]
+  cap_drop: [ALL]
+  networks: [infra]
+
+services:
+  app:
+    <<: *backend
+    ports:
+      - "127.0.0.1:${HOST_PORT}:8000"
+    restart: unless-stopped
+    stop_grace_period: 20s
+    healthcheck: &health
+      test: ["CMD", "/app/api", "-health"]
+      interval: 15s
+      timeout: 3s
+      retries: 3
+      start_period: 30s
+
+  worker:
+    <<: *backend
+    command: ["/app/worker"]
+    restart: unless-stopped
+    stop_grace_period: 20s
+    healthcheck:
+      <<: *health
+      test: ["CMD", "/app/worker", "-health"]
+
+  migrate:
+    <<: *backend
+    profiles: ["migrate"]
+    command: ["/app/atlas", "migrate", "apply", "--env", "apply"]
+
+networks:
+  infra:
+    external: true

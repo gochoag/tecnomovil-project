@@ -1,0 +1,14 @@
+version: "2"
+sql:
+  # Un bloque por módulo: su salida es privada (internal/store).
+  - engine: postgresql
+    schema: migrations
+    queries: internal/modules/branches/query.sql
+    gen:
+      go:
+        package: store
+        out: internal/modules/branches/internal/store
+        sql_package: pgx/v5
+        overrides:
+          - db_type: uuid
+            go_type: github.com/google/uuid.UUID
