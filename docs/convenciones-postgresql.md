@@ -20,12 +20,12 @@ Todos los módulos y sucursales usan las mismas tablas de la empresa. El servido
 | Entidad Go | Tabla | Ejemplos de columnas | Propietario |
 |---|---|---|---|
 | `Branch` | `branches` | `id`, `public_id`, `name` | Sucursales |
-| `Device` | `devices` | `branch_id`, `public_id` | Sucursales e instalaciones |
-| `CashShift` | `cash_shifts` | `branch_id`, `device_id`, `opened_at`, `closed_at` | Caja |
+| `Device` | `devices` | `branch_id`, `public_id` | Sucursales |
+| `CashShift` | `cash_shifts` | `branch_id`, `cash_register_id`, `opened_at`, `closed_at` | Caja |
 | `ProductVariant` | `product_variants` | `id`, `sku` | Catálogo |
-| `Sale` | `sales` | `branch_id`, `shift_id`, `occurred_at`, `total_minor` | Ventas |
+| `Sale` | `sales` | `branch_id`, `cash_shift_id`, `occurred_at`, `total_minor` | Ventas |
 | `SaleLine` | `sale_lines` | `sale_id`, `line_no`, `product_variant_id`, `quantity` | Ventas |
-| `Payment` | `payments` | `sale_id`, `method`, `amount_minor` | Pagos |
+| `Payment` | `payments` | `sale_id`, `payment_method_id`, `amount_minor` | Pagos |
 | `InventoryBalance` | `inventory_balances` | `location_id`, `product_variant_id`, `on_hand` | Inventario |
 
 `sales` contiene cabeceras. `sale_lines` utiliza el padre en singular como modificador. Una asociación pura como `role_permissions` puede tener PK `(role_id, permission_id)`. Si el permiso se busca en sentido inverso, evaluar un índice por `(permission_id, role_id)`. Cuando el vínculo adquiere identidad, historial o estados, nombrar el proceso de negocio, por ejemplo `stock_transfers`.
@@ -36,12 +36,12 @@ Todos los módulos y sucursales usan las mismas tablas de la empresa. El servido
 |---|---|---|
 | PK central | `id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY` | Usar `int64` en Go. Las tablas de detalle pueden usar una PK compuesta si tienen una posición estable. |
 | Identidad pública | `public_id uuid NOT NULL DEFAULT gen_random_uuid() UNIQUE` | ID en URL y respuesta. Conservar el v4 recibido de una terminal autorizada al sincronizar. |
-| Referencia interna | Nombre singular o rol seguido de `_id`, del mismo tipo que la clave referenciada | `sale_id`, `shift_id`, `approved_by_id`, `source_branch_id`, `destination_branch_id`. |
+| Referencia interna | Nombre singular o rol seguido de `_id`, del mismo tipo que la clave referenciada | `sale_id`, `cash_shift_id`, `approved_by_id`, `source_branch_id`, `destination_branch_id`. |
 | Operación | `operation_id uuid` para la clave de idempotencia del comando | Es una identidad de protocolo, distinta del recurso. Si se referencia la fila interna, usar `operation_record_id bigint`. |
 | Códigos | `text` con alcance de unicidad explícito | `sku` es el código de la variante. `product_variant_id` es su FK. IMEI y números comerciales se conservan como texto. |
 | Importe final | `bigint` y sufijo `_minor` | `total_minor = 23000` con `currency_code = 'USD'`. La moneda puede heredarse de la cabecera si el modelo garantiza una sola moneda. |
 | Coste y tasa | `numeric(p,s)` con precisión, escala y unidad documentadas | `unit_cost`, `tax_rate`. Acordar límites y redondeo con negocio. Evitar tipos flotantes para dinero. |
-| Cantidad y orden | `quantity`, `line_no`, `sequence` | Enteros con `CHECK` de rango. `sequence` identifica el orden dentro del dispositivo y turno. |
+| Cantidad y orden | `quantity`, `line_no`, `sequence` | Enteros con `CHECK` de rango. `sequence` identifica el orden dentro del dispositivo. |
 | Instante | `timestamptz` y sufijo `_at` | `occurred_at` representa el hecho. `created_at` registra la creación central. `closed_at` puede ser nulo mientras el turno está abierto. |
 | Día de negocio | `date` y sufijo `_date` | `business_date` se determina con la zona y la política de cierre de la sucursal. |
 | Estado y booleanos | `status`, `is_active`, `has_warranty` | Modelar estados mutuamente excluyentes con un estado válido. Evitar banderas que se contradigan. |
@@ -60,15 +60,15 @@ Declarar las reglas persistentes como `CHECK` en `backend/schema` y probar una e
 
 | Tipo de dato | Elección | Ejemplos |
 |---|---|---|
-| Lista de valores controlada por el código | `text NOT NULL` con `CHECK` | Estado de venta, cobro, documento fiscal, reparación, reintento y movimiento de inventario |
+| Lista de valores controlada por el código | `text NOT NULL` con `CHECK` | Estado de venta, cobro, documento fiscal, reintento y movimiento de inventario |
 | Opción configurable con nombre, vigencia o disponibilidad | Tabla de referencia con PK bigint y código estable único | Métodos de pago, motivos de devolución y tipos de incidencia configurables |
 | Vocabulario técnico cerrado con beneficio medido | Excepción documentada con `ENUM` nativo | Sin candidatos obligatorios en el primer alcance |
 
-**Ventas.** Ejemplo reducido de un conjunto de estados. Cada uno de los flujos de venta, pago, impresión y facturación tiene su propio estado. Los abonos y reembolsos parciales se conservan como operaciones vinculadas. El estado no sustituye sus importes.
+**Ventas.** Ejemplo reducido de un conjunto de estados. Cada uno de los flujos de venta, pago, impresión y facturación tiene su propio estado. Los abonos y reembolsos parciales se conservan como operaciones vinculadas. El estado no sustituye sus importes: una venta confirmada sigue confirmada aunque se devuelva.
 
 ```sql
 CONSTRAINT sales_status_check
-    CHECK (status IN ('pending', 'confirmed', 'cancelled', 'refunded'))
+    CHECK (status IN ('pending', 'confirmed', 'cancelled'))
 ```
 
 El dominio define las transiciones y quién puede solicitarlas. El UPDATE verifica el origen esperado en la misma transacción que los movimientos y la auditoría.
@@ -79,9 +79,9 @@ WHERE id = $1 AND branch_id = $2 AND status = 'pending'
 RETURNING id;
 ```
 
-Si no hay fila, consultar el resultado idempotente autorizado o devolver conflicto según el caso. Evitar que un segundo intento genere otro asiento. Un CHECK de pertenencia por sí solo admitió el retroceso de `refunded` a `pending` durante el ensayo.
+Si no hay fila, consultar el resultado idempotente autorizado o devolver conflicto según el caso. Evitar que un segundo intento genere otro asiento. Un CHECK de pertenencia por sí solo no impide que un estado retroceda.
 
-**Pagos.** `payment_methods` guarda `id`, `code UNIQUE`, `name` e `is_active`. Usar `public_id` si sale del servidor. `payments.payment_method_id` referencia la PK con `ON DELETE RESTRICT` y cobertura de índice. Nunca reutilizar un código con otro significado. Para etiquetas históricas inmutables guardar una instantánea o una versión. Añadir configuración por sucursal cuando la política lo requiera. El ejemplo utiliza un método global.
+**Pagos.** `payment_methods` guarda `id`, `code UNIQUE`, `name`, `kind` e `is_active`. `kind` dice cómo se comporta: efectivo, transferencia o cambio. Usar `public_id` si sale del servidor. `payments.payment_method_id` referencia la PK con `ON DELETE RESTRICT` y cobertura de índice. Nunca reutilizar un código con otro significado. Para etiquetas históricas inmutables guardar una instantánea o una versión. Añadir configuración por sucursal cuando la política lo requiera. El ejemplo utiliza un método global.
 
 ```sql
 SELECT id FROM payment_methods
@@ -110,17 +110,17 @@ Usar sufijos consistentes. En tablas y columnas sencillas se aceptan los nombres
 | Restricción única | `<tabla>_<columnas>_key` | `sales_public_id_key` |
 | Regla de validación | `<tabla>_<regla>_check` | `cash_shifts_chronology_check` |
 | Índice de consulta | `<tabla>_<acceso>_idx` | `sales_branch_history_idx` |
-| Índice único parcial o de expresión | `<tabla>_<regla>_uidx` | `cash_shifts_one_open_per_device_uidx` |
+| Índice único parcial o de expresión | `<tabla>_<regla>_uidx` | `cash_shifts_one_open_per_register_uidx` |
 
 Los índices comparten espacio de nombres con otras relaciones del esquema. Incluir siempre el nombre de la tabla. Usar `UNIQUE` para una regla incondicional de columnas normales. Usar un [índice único parcial](https://www.postgresql.org/docs/17/indexes-partial.html) para condiciones sobre un subconjunto.
 
 ```sql
-CREATE UNIQUE INDEX cash_shifts_one_open_per_device_uidx
-    ON cash_shifts (device_id)
-    WHERE closed_at IS NULL;
+CREATE UNIQUE INDEX cash_shifts_one_open_per_register_uidx
+    ON cash_shifts (cash_register_id)
+    WHERE status <> 'closed';
 ```
 
-El ejemplo supone una instalación de caja por dispositivo y considera cerrado el turno al completar el cierre definitivo. Si una terminal puede cambiar de equipo o hay cierres provisionales, revisar la clave estable y el predicado con el flujo de Caja.
+El turno es del cajón de dinero y no del dispositivo, porque los celulares de una sucursal venden contra el mismo cajón. Un turno ya contado que espera ventas sin enviar (`closing`) sigue ocupando el cajón hasta el cierre definitivo.
 
 ### Evitar duplicados y huecos
 
@@ -132,7 +132,7 @@ Las [PK y restricciones únicas](https://www.postgresql.org/docs/17/ddl-constrai
 | Listar líneas de una venta | `sale_lines_pkey (sale_id, line_no)` | Ya empieza por `sale_id`. Evitar un índice adicional equivalente. |
 | Consultar pagos de una venta | `payments_sale_idx (sale_id)` | La PK propia de Pagos solo contiene `id`. |
 | Revisar ventas de una variante | `sale_lines_variant_sales_idx (product_variant_id, sale_id)` | La PK de la línea tampoco empieza por la variante. |
-| Arqueo por sucursal y turno | `sales_shift_idx (branch_id, shift_id)` | Usar ambos filtros. El historial por fecha no cubre esta pareja. |
+| Arqueo por sucursal y turno | `sales_shift_idx (branch_id, cash_shift_id)` | Usar ambos filtros. El historial por fecha no cubre esta pareja. |
 | Historial de sucursal | `sales_branch_history_idx (branch_id, occurred_at DESC, id DESC)` | Orden estable aunque varias ventas tengan el mismo instante. |
 
 Para la siguiente página del historial usar `(occurred_at, id) < ($2, $3)` y el mismo orden del índice. La API transforma la posición en un cursor opaco y devuelve el UUID como identidad pública. Este cursor de navegación es independiente del cursor de entrega de cambios offline.
@@ -146,8 +146,8 @@ ALTER TABLE cash_shifts
     ADD CONSTRAINT cash_shifts_branch_id_id_key UNIQUE (branch_id, id);
 
 ALTER TABLE sales
-    ADD CONSTRAINT sales_branch_id_shift_id_fkey
-    FOREIGN KEY (branch_id, shift_id)
+    ADD CONSTRAINT sales_branch_id_cash_shift_id_fkey
+    FOREIGN KEY (branch_id, cash_shift_id)
     REFERENCES cash_shifts (branch_id, id) ON DELETE RESTRICT;
 ```
 

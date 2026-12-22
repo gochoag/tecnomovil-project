@@ -215,10 +215,19 @@ tasks:
     deps: [check:backend, check:web, check:pos]
 
   check:backend:
-    desc: "Backend: formato, vet, sqlc al día y pruebas contra el PostgreSQL de Docker"
+    desc: "Backend: formato, vet, migraciones y sqlc al día, y pruebas contra el PostgreSQL de Docker"
+    deps: [db, check:backend:schema]
     cmds:
-      - task: db
       - task: check:backend:run
+
+  # Atlas Community no compara triggers, vistas, permisos ni datos.
+  check:backend:schema:
+    internal: true
+    dir: backend
+    deps: [atlas:install]
+    cmd: |
+      changes="$({{.ATLAS}} schema diff --env diff --from file://migrations --to file://schema --format '{{"{{ sql . }}"}}')" || exit 1
+      test -z "$changes" || { echo "$changes"; echo "backend/schema no coincide con backend/migrations: ejecuta task migrate:diff -- nombre"; exit 1; }
 
   check:backend:run:
     internal: true
@@ -229,6 +238,8 @@ tasks:
       - test -z "$(gofmt -l .)" || { gofmt -l .; echo "Falta gofmt en los archivos de arriba"; exit 1; }
       - go vet ./...
       - "{{.SQLC}} diff"
+      # Sin ella, las pruebas contra la base se omiten y todo sale en verde.
+      - test -n "$DATABASE_URL" || { echo "Falta DATABASE_URL en {{.DOTENV}}"; exit 1; }
       # Sin caché: Go no sabe si cambió la base.
       - go test -count=1 ./...
 
