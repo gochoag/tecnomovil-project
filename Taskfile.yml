@@ -247,8 +247,8 @@ tasks:
       - "{{.SQLC}} diff"
       # Sin ella, las pruebas contra la base se omiten y todo sale en verde.
       - test -n "$DATABASE_URL" || { echo "Falta DATABASE_URL en {{.DOTENV}}"; exit 1; }
-      # Sin caché: Go no sabe si cambió la base.
-      - go test -count=1 ./...
+      # Sin caché: Go no sabe si cambió la base. De a un paquete: las pruebas de concurrencia confirman datos que las demás verían.
+      - go test -p 1 -count=1 ./...
 
   check:web:
     desc: "Web: tipos y compilación"

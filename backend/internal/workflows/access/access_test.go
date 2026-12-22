@@ -3,6 +3,8 @@ package access
 import (
 	"context"
 	"errors"
+	"fmt"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -12,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
+	"github.com/gochoag/tecnomovil-project/backend/internal/modules/branches"
 	"github.com/gochoag/tecnomovil-project/backend/internal/modules/identity"
 	"github.com/gochoag/tecnomovil-project/backend/internal/platform/correlation"
 	"github.com/gochoag/tecnomovil-project/backend/internal/platform/dbtest"
@@ -35,12 +38,8 @@ func setup(t *testing.T) fixture {
 	t.Helper()
 	tx := dbtest.Begin(t)
 	f := fixture{Service: New(nil).Bind(poolTx{tx, t, new(bool)}), t: t, tx: tx, ctx: correlation.Start(t.Context())}
-	hash, err := identity.HashPassword(t.Context(), anaPassword)
-	if err != nil {
-		t.Fatal(err)
-	}
 	if err := tx.QueryRow(t.Context(), "INSERT INTO employees (full_name, username, password_hash) VALUES ('Ana', $1, $2) RETURNING id, public_id",
-		anaUser, string(hash)).Scan(&f.ana, &f.anaRef); err != nil {
+		anaUser, dbtest.SecretHash(anaPassword)).Scan(&f.ana, &f.anaRef); err != nil {
 		t.Fatal(err)
 	}
 	return f
@@ -59,9 +58,18 @@ func (p poolTx) Begin(ctx context.Context) (pgx.Tx, error) {
 	return openTx{tx, p.busy}, err
 }
 
+var (
+	writeRe = regexp.MustCompile(`\b(INSERT|UPDATE|DELETE)\b`)
+	// Contar un intento, darlo por bueno y anotar un rechazo no son parte de un cambio.
+	looseWriteRe = regexp.MustCompile(`^-- name: (ReservePasswordAttempt|ReservePINAttempt|AcceptPassword|AcceptPIN|InsertEntry) `)
+)
+
 func (p poolTx) check(sql string) {
 	if *p.busy {
 		p.t.Errorf("fuera de la transacción del caso de uso: %s", sql)
+	}
+	if writeRe.MatchString(sql) && !looseWriteRe.MatchString(sql) {
+		p.t.Errorf("escribe sin una transacción abierta: %s", sql)
 	}
 }
 
@@ -119,12 +127,15 @@ func (f fixture) signIn() (identity.OpenedSession, identity.Session) {
 	return opened, session
 }
 
-// history devuelve lo que anotó la petición de la prueba, en orden: acción, resultado, motivo, persona y objeto.
+// history devuelve lo que anotó la petición de la prueba, en orden: acción, resultado, motivo, persona, objeto,
+// equipo, sucursal y datos nuevos.
 func (f fixture) history() []string {
 	f.t.Helper()
 	rows, err := f.tx.Query(f.t.Context(), `
-		SELECT concat_ws(' ', action, outcome, reason, 'por=' || coalesce(employee_id::text, 'nadie'), entity_type || '=' || entity_public_id)
-		FROM audit_log WHERE correlation_id = $1 ORDER BY id`, correlation.ID(f.ctx))
+		SELECT concat_ws(' ', a.action, a.outcome, a.reason, 'por=' || coalesce(a.employee_id::text, 'nadie'),
+			a.entity_type || '=' || a.entity_public_id, 'equipo=' || d.code, 'en=' || b.name, a.changes)
+		FROM audit_log a LEFT JOIN devices d ON d.id = a.device_id LEFT JOIN branches b ON b.id = a.branch_id
+		WHERE a.correlation_id = $1 ORDER BY a.id`, correlation.ID(f.ctx))
 	if err != nil {
 		f.t.Fatal(err)
 	}
@@ -288,32 +299,32 @@ func TestBranches(t *testing.T) {
 	f.exec("INSERT INTO employee_branches (employee_id, branch_id, role_id) SELECT e.id, b.id, r.id FROM employees e, branches b, roles r WHERE e.username = 'acceso.luis' AND b.name = 'Acceso Sur' AND r.code = 'cashier'")
 	f.exec("UPDATE roles SET name = 'Puesto ' || code WHERE code IN ('cashier', 'seller')")
 
-	list := func(session identity.Session) []string {
+	list := func(person identity.Person) []string {
 		t.Helper()
-		branches, err := f.Branches(f.ctx, session)
+		branches, err := f.Branches(f.ctx, person)
 		if err != nil {
 			t.Fatal(err)
 		}
 		got := []string{}
 		for _, b := range branches {
 			// La base de desarrollo puede tener otras sucursales.
-			if strings.HasPrefix(b.Name, "Acceso ") || !session.IsOwner {
-				got = append(got, b.Name+": "+b.Role)
+			if strings.HasPrefix(b.Name, "Acceso ") || !person.IsOwner {
+				got = append(got, fmt.Sprintf("%s: %s %v", b.Name, b.Role, b.Permissions))
 			}
 		}
 		return got
 	}
-	owner := identity.Session{EmployeeID: f.ana, IsOwner: true}
+	owner := identity.Person{EmployeeID: f.ana, IsOwner: true}
 	for _, tt := range []struct {
-		name    string
-		session identity.Session
-		want    []string
+		name   string
+		person identity.Person
+		want   []string
 	}{
-		{"solo las suyas, cada una con su puesto", identity.Session{EmployeeID: f.ana}, []string{"Acceso Centro: Puesto cashier", "Acceso Norte: Puesto seller"}},
-		{"la dueña, todas las activas y sin puesto", owner, []string{"Acceso Centro: ", "Acceso Norte: ", "Acceso Sur: "}},
-		{"quien no tiene sucursal, ninguna", identity.Session{EmployeeID: -1}, []string{}},
+		{"solo las suyas, cada una con su puesto y sus permisos", identity.Person{EmployeeID: f.ana}, []string{"Acceso Centro: Puesto cashier [device.revoke]", "Acceso Norte: Puesto seller []"}},
+		{"la dueña, todas las activas y sin puesto", owner, []string{"Acceso Centro:  [device.revoke]", "Acceso Norte:  [device.revoke]", "Acceso Sur:  [device.revoke]"}},
+		{"quien no tiene sucursal, ninguna", identity.Person{EmployeeID: -1}, []string{}},
 	} {
-		if got := list(tt.session); !slices.Equal(got, tt.want) {
+		if got := list(tt.person); !slices.Equal(got, tt.want) {
 			t.Errorf("%s: %q, se esperaba %q", tt.name, got, tt.want)
 		}
 	}
@@ -380,9 +391,21 @@ func TestLateFailureRollsBack(t *testing.T) {
 	const state = `
 		SELECT concat_ws(' | ',
 			(SELECT string_agg(concat_ws(',', username, password_hash, pin_hash, temporary_password_expires_at), ' ' ORDER BY id) FROM employees WHERE username LIKE 'acceso.%'),
-			(SELECT string_agg(concat_ws(',', s.id, s.revoked_at), ' ' ORDER BY s.id) FROM sessions s JOIN employees e ON e.id = s.employee_id WHERE e.username LIKE 'acceso.%'))`
-	f := setup(t)
+			(SELECT string_agg(concat_ws(',', s.id, s.token_hash, s.revoked_at), ' ' ORDER BY s.id) FROM sessions s JOIN employees e ON e.id = s.employee_id WHERE e.username LIKE 'acceso.%'),
+			(SELECT string_agg(concat_ws(',', name, is_active), ' ' ORDER BY id) FROM branches WHERE name LIKE 'Acceso %'),
+			(SELECT string_agg(concat_ws(',', d.code, d.status, d.branch_id, d.last_seen_at), ' ' ORDER BY d.id) FROM devices d JOIN branches b ON b.id = d.branch_id WHERE b.name LIKE 'Acceso %'),
+			(SELECT count(*) FROM stock_locations))`
+	s := newShop(t)
+	f, rosa := s.fixture, s.web("rosa")
+	s.device("ZZA1", "Centro", "android", "active")
+	active := s.device("ZZA2", "Centro", "windows", "active")
+	pending := s.device("ZZA3", "Centro", "android", "pending")
 	_, session := f.signIn()
+	opened, own := s.signInPOS("ZZA1", "luis")
+	if err := s.ChangePIN(f.ctx, own, anaPassword, pin); err != nil {
+		t.Fatal(err)
+	}
+	name := "Acceso Nueva"
 	broken := New(nil).Bind(failingTx{f.tx})
 	read := func() (s string) {
 		t.Helper()
@@ -404,11 +427,32 @@ func TestLateFailureRollsBack(t *testing.T) {
 		"clave incorrecta": func() error { _, err := broken.SignIn(f.ctx, anaUser, "otra-clave"); return err },
 		"cerrar sesión":    func() error { return broken.SignOut(f.ctx, session) },
 		"cambiar clave":    func() error { return broken.ChangePassword(f.ctx, session, anaPassword, "otra-clave-larga") },
-		"cambiar PIN":      func() error { return broken.ChangePIN(f.ctx, session, anaPassword, "2580") },
+		"cambiar PIN":      func() error { return broken.ChangePIN(f.ctx, session, anaPassword, "1470") },
 		"crear dueña": func() error {
-			return broken.CreateOwner(f.ctx, identity.Owner{FullName: "Rosa", Username: "acceso.rosa"}, "la-clave-de-rosa")
+			return broken.CreateOwner(f.ctx, identity.Owner{FullName: "Elsa", Username: "acceso.elsa"}, "la-clave-de-elsa")
 		},
 		"clave temporal": func() error { _, err := broken.ResetPassword(f.ctx, anaUser); return err },
+		"crear sucursal": func() error { _, err := broken.CreateBranch(f.ctx, rosa, name); return err },
+		"cambiar sucursal": func() error {
+			_, err := broken.UpdateBranch(f.ctx, rosa, s.branch("Centro"), branches.Change{Name: &name})
+			return err
+		},
+		"rechazo por permiso": func() error { _, err := broken.CreateBranch(f.ctx, session, name); return err },
+		"rechazo al listar":   func() error { _, err := broken.AllBranches(f.ctx, session); return err },
+		"registrar equipo": func() error {
+			_, err := broken.EnrollDevice(f.ctx, "acceso.luis", anaPassword, "Celular", branches.Android)
+			return err
+		},
+		"autorizar equipo": func() error { return broken.AuthorizeDevice(f.ctx, rosa, pending, s.branch("Norte")) },
+		"mover equipo":     func() error { return broken.MoveDevice(f.ctx, rosa, active, s.branch("Norte")) },
+		"mover el propio":  func() error { return broken.MoveOwnDevice(f.ctx, own, s.branch("Norte")) },
+		"bloquear equipo":  func() error { return broken.RevokeDevice(f.ctx, rosa, active) },
+		"ingresar en el POS": func() error {
+			_, err := broken.SignInPOS(f.ctx, "ZZA1", "acceso.luis", anaPassword)
+			return err
+		},
+		"cambiar de persona": func() error { _, err := broken.SwitchPerson(f.ctx, "ZZA1", "acceso.luis", pin); return err },
+		"PIN incorrecto":     func() error { _, err := broken.SwitchPerson(f.ctx, "ZZA1", "acceso.luis", "1470"); return err },
 	} {
 		if err := do(); !errors.Is(err, errAudit) {
 			t.Errorf("%s: %v, se esperaba el fallo de la auditoría", name, err)
@@ -416,6 +460,10 @@ func TestLateFailureRollsBack(t *testing.T) {
 		if after := read(); after != before {
 			t.Errorf("%s dejó cambios:\n%s\nantes:\n%s", name, after, before)
 		}
-		f.exec("UPDATE employees SET failed_attempts = 0, locked_until = NULL WHERE id = $1", f.ana)
+		f.exec("UPDATE employees SET failed_attempts = 0, locked_until = NULL, pin_failed_attempts = 0, pin_locked_until = NULL WHERE username LIKE 'acceso.%'")
+	}
+	// Quien estaba en la caja sigue ahí: un cambio de persona fallido no le quita su token.
+	if !s.isOpen(opened) {
+		t.Error("la sesión anterior dejó de servir")
 	}
 }

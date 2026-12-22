@@ -13,7 +13,19 @@ import (
 	"github.com/gochoag/tecnomovil-project/backend/internal/workflows/access"
 )
 
-const sessionCookie = "session"
+// Los dos esquemas de OpenAPI: la web lleva la sesión en una cookie y el POS, en Authorization.
+const (
+	sessionCookie = "session"
+	posToken      = "pos"
+)
+
+// clients dice desde dónde se acepta la sesión en un grupo de rutas.
+type clients int
+
+const (
+	web clients = 1 << iota
+	pos
+)
 
 type sessionKey struct{}
 
@@ -22,20 +34,21 @@ func sessionFrom(ctx context.Context) identity.Session {
 	return ctx.Value(sessionKey{}).(identity.Session)
 }
 
-// requireSession exige la cookie de una sesión vigente. Con una clave temporal solo deja pasar
-// las rutas que sirven para cambiarla.
-func requireSession(api huma.API, svc *access.Service, allowTemporary bool) func(huma.Context, func(huma.Context)) {
+// requireSession exige una sesión vigente. Con una clave temporal solo deja pasar las rutas que sirven para cambiarla.
+func requireSession(api huma.API, svc *access.Service, from clients, allowTemporary bool) func(huma.Context, func(huma.Context)) {
 	return func(ctx huma.Context, next func(huma.Context)) {
 		ctx.SetHeader("Cache-Control", "no-store")
 		var session identity.Session
-		cookie, err := huma.ReadCookie(ctx, sessionCookie)
-		if err != nil {
-			err = identity.ErrNoSession
-		} else {
+		err := identity.ErrNoSession
+		if token, onPOS := strings.CutPrefix(ctx.Header("Authorization"), "Bearer "); onPOS {
+			if from&pos != 0 {
+				session, err = svc.POSSession(ctx.Context(), token)
+			}
+		} else if cookie, cookieErr := huma.ReadCookie(ctx, sessionCookie); cookieErr == nil && from&web != 0 {
 			session, err = svc.Session(ctx.Context(), cookie.Value)
 		}
 		if err == nil && session.MustChangePassword && !allowTemporary {
-			err = errPasswordChangeRequired
+			err = identity.ErrTemporaryPassword
 		}
 		if err != nil {
 			huma.WriteErr(api, ctx, http.StatusInternalServerError, "", err)
@@ -65,6 +78,7 @@ type sessionOutput struct {
 			IsOwner  bool      `json:"is_owner" doc:"Puede todo en todas las sucursales."`
 			HasPIN   bool      `json:"has_pin"`
 		} `json:"employee"`
+		Device             *deviceBody     `json:"device,omitempty" doc:"Falta en la web."`
 		MustChangePassword bool            `json:"must_change_password" doc:"La clave es temporal: las demás rutas responden password_change_required."`
 		Branches           []sessionBranch `json:"branches" nullable:"false"`
 	}
@@ -74,6 +88,8 @@ type sessionBranch struct {
 	ID   uuid.UUID `json:"id"`
 	Name string    `json:"name"`
 	Role string    `json:"role,omitempty" doc:"Nombre del puesto. Falta en la dueña o el dueño."`
+	// La dueña o el dueño los recibe todos: el cliente pregunta lo mismo para cualquier persona.
+	Permissions []string `json:"permissions" nullable:"false" doc:"Lo que puede hacer ahí. Lo que solo puede la dueña o el dueño no está: lo dice is_owner." example:"device.revoke"`
 }
 
 type changePasswordInput struct {
@@ -111,14 +127,14 @@ func registerSession(api huma.API, svc *access.Service, webOrigin string) {
 		return cookie(opened.Token, opened.ExpiresAt), nil
 	})
 
-	signedIn := sessionGroup(api, svc, true)
+	signedIn := sessionGroup(api, svc, web|pos, true)
 
 	huma.Register(signedIn, huma.Operation{
 		OperationID: "get-session", Method: http.MethodGet, Path: "/session", Summary: "Sesión actual",
 		Errors: []int{http.StatusUnauthorized},
 	}, func(ctx context.Context, _ *struct{}) (*sessionOutput, error) {
 		session := sessionFrom(ctx)
-		branches, err := svc.Branches(ctx, session)
+		branches, err := svc.Branches(ctx, session.Person)
 		if err != nil {
 			return nil, err
 		}
@@ -131,7 +147,15 @@ func registerSession(api huma.API, svc *access.Service, webOrigin string) {
 		out.Body.MustChangePassword = session.MustChangePassword
 		out.Body.Branches = make([]sessionBranch, len(branches))
 		for i, b := range branches {
-			out.Body.Branches[i] = sessionBranch{ID: b.PublicID, Name: b.Name, Role: b.Role}
+			out.Body.Branches[i] = sessionBranch{ID: b.PublicID, Name: b.Name, Role: b.Role, Permissions: b.Permissions}
+		}
+		if session.DeviceID != 0 {
+			device, err := svc.SessionDevice(ctx, session)
+			if err != nil {
+				return nil, err
+			}
+			body := newDeviceBody(device)
+			out.Body.Device = &body
 		}
 		return out, nil
 	})
@@ -155,7 +179,7 @@ func registerSession(api huma.API, svc *access.Service, webOrigin string) {
 		return nil, svc.ChangePassword(ctx, sessionFrom(ctx), in.Body.CurrentPassword, in.Body.NewPassword)
 	})
 
-	huma.Register(sessionGroup(api, svc, false), huma.Operation{
+	huma.Register(sessionGroup(api, svc, web|pos, false), huma.Operation{
 		OperationID: "change-pin", Method: http.MethodPut, Path: "/session/pin", Summary: "Cambiar el PIN propio",
 		DefaultStatus: http.StatusNoContent,
 		Errors:        []int{http.StatusUnauthorized, http.StatusForbidden, http.StatusTooManyRequests},
@@ -164,12 +188,17 @@ func registerSession(api huma.API, svc *access.Service, webOrigin string) {
 	})
 }
 
-// sessionGroup agrupa rutas que exigen una sesión web.
-func sessionGroup(api huma.API, svc *access.Service, allowTemporary bool) huma.API {
+// sessionGroup agrupa rutas que exigen una sesión. Administrar es solo de la web: en el POS basta un PIN de 4 números.
+func sessionGroup(api huma.API, svc *access.Service, from clients, allowTemporary bool) huma.API {
 	group := huma.NewGroup(api)
-	group.UseMiddleware(requireSession(api, svc, allowTemporary))
-	group.UseSimpleModifier(func(op *huma.Operation) {
-		op.Security = []map[string][]string{{sessionCookie: {}}}
-	})
+	group.UseMiddleware(requireSession(api, svc, from, allowTemporary))
+	var security []map[string][]string
+	if from&web != 0 {
+		security = append(security, map[string][]string{sessionCookie: {}})
+	}
+	if from&pos != 0 {
+		security = append(security, map[string][]string{posToken: {}})
+	}
+	group.UseSimpleModifier(func(op *huma.Operation) { op.Security = security })
 	return group
 }

@@ -107,6 +107,8 @@ erDiagram
 - **La base protege**: un puesto por persona y sucursal, un equipo activo siempre con credencial, una zona de venta y una de inspección por sucursal, y una huella de 32 bytes en lugar de la credencial del equipo o de la sesión. De la clave y el PIN también se guarda solo la huella; eso lo cuida el servicio.
 - **Permisos**: Go comprueba cada código y la tabla dice qué puesto lo tiene. La lista de `permissions` solo cambia con una migración: el rol de la API no puede escribirla.
 - **Intentos fallidos**: la clave y el PIN se cuentan y se bloquean por separado.
+- **Sesión del POS**: solo la abre la clave, y vence a las 12 horas. El PIN no crea otra: retoma esa con un token nuevo. Por eso ninguna columna dice con qué se abrió.
+- **Código del equipo**: `P` y el número que sigue al mayor. Lo pone el servidor, de uno en uno.
 - **Índices**: `employee_branches_branch_idx` (personal de una sucursal), `employee_branches_role_idx` (personas con un puesto), `sessions_active_employee_idx` y `sessions_active_device_idx` (revocar todo lo abierto de una persona o de un equipo perdido).
 
 ### 3.2 Catálogo

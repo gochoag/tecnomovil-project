@@ -13,7 +13,6 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
-	"github.com/gochoag/tecnomovil-project/backend/internal/modules/identity"
 	"github.com/gochoag/tecnomovil-project/backend/internal/platform/dbtest"
 	"github.com/gochoag/tecnomovil-project/backend/internal/workflows/access"
 )
@@ -39,15 +38,11 @@ type server struct {
 func newServer(t *testing.T) server {
 	t.Helper()
 	tx := dbtest.Begin(t)
-	hash, err := identity.HashPassword(t.Context(), password)
-	if err != nil {
-		t.Fatal(err)
-	}
 	s := server{New(nil, access.New(nil).Bind(tx), webOrigin), t, tx}
 	s.exec("INSERT INTO branches (name) VALUES ('Http Centro'), ('Http Norte')")
 	for _, person := range people {
 		s.exec(`INSERT INTO employees (full_name, username, password_hash, is_owner, temporary_password_expires_at)
-			VALUES ($1, $2, $3, $1 = 'dueña', CASE $1 WHEN 'clave temporal' THEN now() + interval '1 hour' END)`, person, username(person), string(hash))
+			VALUES ($1, $2, $3, $1 = 'dueña', CASE $1 WHEN 'clave temporal' THEN now() + interval '1 hour' END)`, person, username(person), dbtest.SecretHash(password))
 	}
 	const job = `INSERT INTO employee_branches (employee_id, branch_id, role_id)
 		SELECT e.id, b.id, r.id FROM employees e, branches b, roles r WHERE e.username = $1 AND b.name = 'Http Centro' AND r.code = $2`
@@ -70,6 +65,16 @@ func (s server) publicID(from string, args ...any) (id uuid.UUID) {
 		s.t.Fatal(err)
 	}
 	return id
+}
+
+// callPOS pide como lo hace el POS. token vacío: sin sesión.
+func (s server) callPOS(method, path, token, body string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(method, path, strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	return s.do(req)
 }
 
 // call pide como lo hace el navegador desde la web de la tienda. token vacío: sin cookie.
@@ -119,7 +124,7 @@ func (s server) code(res *httptest.ResponseRecorder) string {
 	return body.Code
 }
 
-// Cada persona contra cada ruta. Las rutas de esta entrega son sobre uno mismo: el puesto no cambia el resultado.
+// Cada persona contra cada ruta sobre uno mismo, en la web y en el POS: el puesto no cambia el resultado.
 func TestSessionRoutesByRole(t *testing.T) {
 	const newPassword = "otra-clave-larga"
 	routes := []struct {
@@ -134,19 +139,26 @@ func TestSessionRoutesByRole(t *testing.T) {
 	}
 	for _, route := range routes {
 		t.Run(route.method+" "+route.path, func(t *testing.T) {
-			s := newServer(t)
+			s := newShop(t)
 			for _, person := range people {
 				want, code := route.status, ""
 				if person == "clave temporal" && !route.temporary {
 					want, code = http.StatusForbidden, "password_change_required"
 				}
-				res := s.call(route.method, route.path, s.signIn(person), route.body)
-				if got := s.code(res); res.Code != want || got != code {
-					t.Errorf("%s: %d %q, se esperaba %d %q", person, res.Code, got, want, code)
+				check := func(from string, res *httptest.ResponseRecorder) {
+					t.Helper()
+					if got := s.code(res); res.Code != want || got != code {
+						t.Errorf("%s en %s: %d %q, se esperaba %d %q", person, from, res.Code, got, want, code)
+					}
+					if res.Header().Get("Cache-Control") != "no-store" {
+						t.Errorf("%s en %s: la respuesta privada se puede guardar en caché", person, from)
+					}
 				}
-				if res.Header().Get("Cache-Control") != "no-store" {
-					t.Errorf("%s: la respuesta privada se puede guardar en caché", person)
+				s.attempt(func() { check("la web", s.call(route.method, route.path, s.signIn(person), route.body)) })
+				if person == "sin sucursal" {
+					continue // No puede ingresar en el POS.
 				}
+				s.attempt(func() { check("el POS", s.callPOS(route.method, route.path, s.signInPOS(person, "ZZH1"), route.body)) })
 			}
 			for name, token := range map[string]string{"sin cookie": "", "cookie inventada": "ABCDEFGHIJKLMNOPQRSTUVWXYZ"} {
 				res := s.call(route.method, route.path, token, route.body)

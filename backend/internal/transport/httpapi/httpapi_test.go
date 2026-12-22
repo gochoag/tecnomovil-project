@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -67,7 +68,7 @@ func TestAPI(t *testing.T) {
 
 // Sin estas cabeceras, el navegador no deja a la web ingresar, cambiar la clave ni cerrar sesión.
 func TestPreflight(t *testing.T) {
-	for _, method := range []string{"POST", "PUT", "DELETE"} {
+	for _, method := range []string{"POST", "PUT", "PATCH", "DELETE"} {
 		req := httptest.NewRequest("OPTIONS", "/session", nil)
 		req.Header.Set("Origin", webOrigin)
 		req.Header.Set("Access-Control-Request-Method", method)
@@ -119,31 +120,55 @@ func TestRouteParameters(t *testing.T) {
 	}
 }
 
-// El contrato dice qué rutas exigen sesión: todas menos las públicas.
+// El contrato dice qué rutas exigen sesión y desde dónde. Una ruta nueva se agrega aquí y en TestRoutesByRole.
 func TestContractSecurity(t *testing.T) {
-	res := httptest.NewRecorder()
-	New(nil, nil, webOrigin).ServeHTTP(res, httptest.NewRequest("GET", "/openapi.json", nil))
-	var contract struct {
-		Paths map[string]map[string]struct {
-			OperationID string `json:"operationId"`
-			Security    []map[string][]string
-		}
-	}
-	if err := json.Unmarshal(res.Body.Bytes(), &contract); err != nil {
-		t.Fatal(err)
-	}
-	var public, private []string
-	for _, operations := range contract.Paths {
-		for _, op := range operations {
-			if len(op.Security) == 1 && op.Security[0]["session"] != nil {
-				private = append(private, op.OperationID)
-			} else {
-				public = append(public, op.OperationID)
+	got := map[string][]string{}
+	for _, op := range contract(t) {
+		schemes := []string{}
+		for _, requirement := range op.Security {
+			for scheme := range requirement {
+				schemes = append(schemes, scheme)
 			}
 		}
+		key := strings.Join(schemes, " o ")
+		got[key] = append(got[key], op.OperationID)
 	}
-	slices.Sort(public)
-	if !slices.Equal(public, []string{"get-ready", "sign-in"}) || len(private) == 0 {
-		t.Errorf("rutas públicas = %v, con sesión = %v", public, private)
+	for _, ids := range got {
+		slices.Sort(ids)
 	}
+	want := map[string][]string{
+		"":              {"enroll-device", "get-ready", "sign-in", "sign-in-pos", "switch-person"},
+		"session":       {"authorize-device", "create-branch", "list-branches", "list-devices", "move-device", "revoke-device", "update-branch"},
+		"pos":           {"move-own-device"},
+		"session o pos": {"change-password", "change-pin", "get-session", "sign-out"},
+	}
+	if !maps.EqualFunc(got, want, slices.Equal) {
+		t.Errorf("rutas por esquema = %v, se esperaba %v", got, want)
+	}
+}
+
+type operation struct {
+	Method, Path string
+	OperationID  string `json:"operationId"`
+	Security     []map[string][]string
+}
+
+func contract(t *testing.T) []operation {
+	t.Helper()
+	res := httptest.NewRecorder()
+	New(nil, nil, webOrigin).ServeHTTP(res, httptest.NewRequest("GET", "/openapi.json", nil))
+	var spec struct {
+		Paths map[string]map[string]operation
+	}
+	if err := json.Unmarshal(res.Body.Bytes(), &spec); err != nil {
+		t.Fatal(err)
+	}
+	var all []operation
+	for path, operations := range spec.Paths {
+		for method, op := range operations {
+			op.Method, op.Path = strings.ToUpper(method), path
+			all = append(all, op)
+		}
+	}
+	return all
 }

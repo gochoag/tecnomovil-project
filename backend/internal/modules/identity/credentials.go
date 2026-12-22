@@ -29,6 +29,11 @@ var (
 	ErrWrongPassword = errors.New("la clave no es correcta")
 	// ErrNoAttempts también es la respuesta a un usuario que no existe o está de baja.
 	ErrNoAttempts = errors.New("demasiados intentos fallidos")
+	ErrWrongPIN   = errors.New("el PIN no es correcto")
+	// ErrTemporaryPassword: con ella solo se ingresa y se pone una propia.
+	ErrTemporaryPassword = errors.New("la clave es temporal: hay que cambiarla")
+	// ErrPasswordRequired no dice si la persona existe: solo que el PIN no le sirve en ese equipo.
+	ErrPasswordRequired = errors.New("hay que ingresar con la clave en este equipo")
 )
 
 // Hash es la huella Argon2id de una clave o de un PIN. Lo que se guarda en lugar del secreto.
@@ -103,9 +108,9 @@ func HashPIN(ctx context.Context, pin string) (Hash, error) {
 
 // Attempt es un intento contado contra una persona. Solo el de una clave correcta sirve para cambiar algo.
 type Attempt struct {
-	EmployeeID       int64
-	EmployeePublicID uuid.UUID
-	accepted         Hash
+	Person
+	MustChangePassword bool
+	accepted           Hash
 }
 
 // CheckPassword cuenta un intento y comprueba la clave. Con ErrWrongPassword, el Attempt dice de quién era.
@@ -129,7 +134,10 @@ func (s *Service) CheckPassword(ctx context.Context, username, password string) 
 	if err != nil {
 		return Attempt{}, err
 	}
-	attempt := Attempt{EmployeeID: row.ID, EmployeePublicID: row.PublicID}
+	attempt := Attempt{
+		Person:             Person{EmployeeID: row.ID, EmployeePublicID: row.PublicID, IsOwner: row.IsOwner},
+		MustChangePassword: row.MustChangePassword,
+	}
 	ok, err := Hash(row.PasswordHash).matches(ctx, password)
 	if err != nil {
 		return attempt, err
@@ -139,6 +147,65 @@ func (s *Service) CheckPassword(ctx context.Context, username, password string) 
 	}
 	attempt.accepted = Hash(row.PasswordHash)
 	return attempt, nil
+}
+
+// AcceptPassword pone en cero el contador de fallos. Falla si la clave cambió después de comprobarla.
+func (s *Service) AcceptPassword(ctx context.Context, a Attempt) error {
+	return accepted(s.queries.AcceptPassword(ctx, store.AcceptPasswordParams{ID: a.EmployeeID, PasswordHash: string(a.accepted)}))
+}
+
+// PINAttempt es un intento contado contra el PIN de una persona y la sesión que retoma si acierta.
+type PINAttempt struct {
+	Person
+	sessionID int64
+	accepted  Hash
+}
+
+// CheckPIN cuenta un intento y comprueba el PIN de quien tiene una sesión vigente en el equipo.
+// Con ErrWrongPIN, el PINAttempt dice de quién era. El contador vuelve a cero con AcceptPIN.
+func (s *Service) CheckPIN(ctx context.Context, deviceID int64, username, pin string) (PINAttempt, error) {
+	username = normalizeUsername(username)
+	if !usernameRe.MatchString(username) {
+		return PINAttempt{}, ErrPasswordRequired
+	}
+	session, err := s.queries.FindResumableSession(ctx, store.FindResumableSessionParams{DeviceID: deviceID, Username: username})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return PINAttempt{}, ErrPasswordRequired
+	}
+	if err != nil {
+		return PINAttempt{}, err
+	}
+	attempt := PINAttempt{
+		Person:    Person{EmployeeID: session.EmployeeID, EmployeePublicID: session.EmployeePublicID, IsOwner: session.IsOwner},
+		sessionID: session.ID,
+	}
+	hash, err := s.queries.ReservePINAttempt(ctx, store.ReservePINAttemptParams{
+		ID: session.EmployeeID, MaxAttempts: maxAttempts, LockMinutes: lockMinutes,
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return attempt, ErrNoAttempts
+	}
+	if err != nil {
+		return attempt, err
+	}
+	ok, err := Hash(hash).matches(ctx, pin)
+	if err != nil {
+		return attempt, err
+	}
+	if !ok {
+		return attempt, ErrWrongPIN
+	}
+	attempt.accepted = Hash(hash)
+	return attempt, nil
+}
+
+// AcceptPIN pone en cero el contador de fallos del PIN. Falla si el PIN cambió después de comprobarlo.
+func (s *Service) AcceptPIN(ctx context.Context, a PINAttempt) error {
+	rows, err := s.queries.AcceptPIN(ctx, store.AcceptPINParams{ID: a.EmployeeID, PinHash: string(a.accepted)})
+	if err == nil && rows == 0 {
+		return ErrWrongPIN
+	}
+	return err
 }
 
 // ChangePassword guarda la clave nueva y cierra las demás sesiones de la persona.

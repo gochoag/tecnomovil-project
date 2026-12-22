@@ -3,6 +3,7 @@ package audit
 
 import (
 	"context"
+	"encoding/json"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -14,12 +15,15 @@ import (
 
 // Entry es un hecho del historial. Nunca lleva claves, PIN ni credenciales.
 type Entry struct {
-	EmployeeID int64  // quien actúa; 0 si es un comando del servidor
+	EmployeeID int64 // quien actúa; 0 si es un comando del servidor
+	DeviceID   int64 // 0 en la web
+	BranchID   int64
 	Action     string // como session.create
 	EntityType string
 	EntityID   uuid.UUID
 	Denied     bool
 	Reason     string
+	Changes    any // los datos nuevos, que se guardan en JSON
 }
 
 // Service agrega hechos al historial.
@@ -43,13 +47,23 @@ func (s *Service) Record(ctx context.Context, e Entry) error {
 	if e.Denied {
 		outcome = "denied"
 	}
+	var changes []byte
+	if e.Changes != nil {
+		var err error
+		if changes, err = json.Marshal(e.Changes); err != nil {
+			return err
+		}
+	}
 	return s.queries.InsertEntry(ctx, store.InsertEntryParams{
 		EmployeeID:     optional(e.EmployeeID),
+		DeviceID:       optional(e.DeviceID),
+		BranchID:       optional(e.BranchID),
 		Action:         e.Action,
 		EntityType:     e.EntityType,
 		EntityPublicID: optional(e.EntityID),
 		Outcome:        outcome,
 		Reason:         optional(e.Reason),
+		Changes:        changes,
 		CorrelationID:  optional(correlation.ID(ctx)),
 	})
 }

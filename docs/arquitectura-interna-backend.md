@@ -153,6 +153,8 @@ Un accesorio devuelto pasa a inspección antes de volver a estar disponible. Un 
 
 **Orden de acceso compartido.** Reclamo de operación → progreso de sincronización cuando aplique → turno → documento original → reservas → saldos y unidades → evidencia de pago → asientos y eventos. Ordenar cada conjunto por claves estables, por ejemplo ubicación, SKU y unidad. Un cierre que necesite progreso y turno sigue el mismo orden. La venta usa `FOR SHARE` en el turno y el cierre `FOR UPDATE` antes de leer los totales en la siguiente sentencia. Así se coordina el [bloqueo de filas](https://www.postgresql.org/docs/17/explicit-locking.html) sin mantener el turno bloqueado durante el conteo humano.
 
+En accesos: equipo → persona → sesiones. Una fila que mencionan otras tablas, como un equipo, se retiene con `FOR NO KEY UPDATE`. `FOR UPDATE` choca con la clave foránea de cada alta que la menciona, incluida la auditoría, y puede causar un interbloqueo.
+
 Usar `Read Committed` con restricciones, escrituras condicionales y bloqueos concretos. Para reglas entre varias filas sin una fila común que bloquear, diseñar una fila de control o evaluar `Serializable` con pruebas de conflicto. En `40001` o `40P01`, permitir inicialmente dos reintentos adicionales con espera aleatoria y plazo global, repitiendo la [transacción completa](https://www.postgresql.org/docs/17/mvcc-serialization-failure-handling.html) con la misma identidad. No repetir automáticamente cobros externos ni errores de negocio.
 
 | Acceso o garantía | Diseño inicial para las migraciones |

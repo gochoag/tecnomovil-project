@@ -11,6 +11,133 @@ import (
 	"github.com/google/uuid"
 )
 
+const findBranch = `-- name: FindBranch :one
+SELECT id, public_id, name, is_active
+FROM branches
+WHERE public_id = $1
+`
+
+type FindBranchRow struct {
+	ID       int64
+	PublicID uuid.UUID
+	Name     string
+	IsActive bool
+}
+
+func (q *Queries) FindBranch(ctx context.Context, publicID uuid.UUID) (FindBranchRow, error) {
+	row := q.db.QueryRow(ctx, findBranch, publicID)
+	var i FindBranchRow
+	err := row.Scan(
+		&i.ID,
+		&i.PublicID,
+		&i.Name,
+		&i.IsActive,
+	)
+	return i, err
+}
+
+const findDevice = `-- name: FindDevice :one
+SELECT id, public_id, branch_id, code, name, platform, status, credential_hash, last_seen_at, created_at FROM devices WHERE id = $1
+`
+
+func (q *Queries) FindDevice(ctx context.Context, id int64) (Device, error) {
+	row := q.db.QueryRow(ctx, findDevice, id)
+	var i Device
+	err := row.Scan(
+		&i.ID,
+		&i.PublicID,
+		&i.BranchID,
+		&i.Code,
+		&i.Name,
+		&i.Platform,
+		&i.Status,
+		&i.CredentialHash,
+		&i.LastSeenAt,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
+const findDeviceByCredential = `-- name: FindDeviceByCredential :one
+SELECT id, public_id, branch_id, code, name, platform, status, credential_hash, last_seen_at, created_at FROM devices WHERE credential_hash = $1
+`
+
+func (q *Queries) FindDeviceByCredential(ctx context.Context, credentialHash []byte) (Device, error) {
+	row := q.db.QueryRow(ctx, findDeviceByCredential, credentialHash)
+	var i Device
+	err := row.Scan(
+		&i.ID,
+		&i.PublicID,
+		&i.BranchID,
+		&i.Code,
+		&i.Name,
+		&i.Platform,
+		&i.Status,
+		&i.CredentialHash,
+		&i.LastSeenAt,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
+const insertBranch = `-- name: InsertBranch :one
+WITH branch AS (
+  INSERT INTO branches (name) VALUES ($1)
+  RETURNING id, public_id, name, is_active
+), locations AS (
+  INSERT INTO stock_locations (branch_id, kind)
+  SELECT branch.id, zone.kind FROM branch, (VALUES ('sellable'), ('inspection')) AS zone (kind)
+)
+SELECT id, public_id, name, is_active FROM branch
+`
+
+type InsertBranchRow struct {
+	ID       int64
+	PublicID uuid.UUID
+	Name     string
+	IsActive bool
+}
+
+// Nace con sus dos zonas en la misma sentencia.
+func (q *Queries) InsertBranch(ctx context.Context, name string) (InsertBranchRow, error) {
+	row := q.db.QueryRow(ctx, insertBranch, name)
+	var i InsertBranchRow
+	err := row.Scan(
+		&i.ID,
+		&i.PublicID,
+		&i.Name,
+		&i.IsActive,
+	)
+	return i, err
+}
+
+const insertDevice = `-- name: InsertDevice :one
+INSERT INTO devices (branch_id, code, name, platform, credential_hash)
+SELECT $1, 'P' || (coalesce(max(substring(code FROM '^P([0-9]{1,5})$')::integer), 0) + 1),
+  $2, $3, $4
+FROM devices
+RETURNING public_id
+`
+
+type InsertDeviceParams struct {
+	BranchID       int64
+	Name           string
+	Platform       string
+	CredentialHash []byte
+}
+
+func (q *Queries) InsertDevice(ctx context.Context, arg InsertDeviceParams) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, insertDevice,
+		arg.BranchID,
+		arg.Name,
+		arg.Platform,
+		arg.CredentialHash,
+	)
+	var public_id uuid.UUID
+	err := row.Scan(&public_id)
+	return public_id, err
+}
+
 const listBranches = `-- name: ListBranches :many
 SELECT id, public_id, name, is_active
 FROM branches
@@ -47,4 +174,134 @@ func (q *Queries) ListBranches(ctx context.Context) ([]ListBranchesRow, error) {
 		return nil, err
 	}
 	return items, nil
+}
+
+const listDevices = `-- name: ListDevices :many
+SELECT id, public_id, branch_id, code, name, platform, status, credential_hash, last_seen_at, created_at FROM devices ORDER BY id
+`
+
+func (q *Queries) ListDevices(ctx context.Context) ([]Device, error) {
+	rows, err := q.db.Query(ctx, listDevices)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Device
+	for rows.Next() {
+		var i Device
+		if err := rows.Scan(
+			&i.ID,
+			&i.PublicID,
+			&i.BranchID,
+			&i.Code,
+			&i.Name,
+			&i.Platform,
+			&i.Status,
+			&i.CredentialHash,
+			&i.LastSeenAt,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const lockDevice = `-- name: LockDevice :one
+SELECT id, public_id, branch_id, code, name, platform, status, credential_hash, last_seen_at, created_at FROM devices WHERE public_id = $1 FOR NO KEY UPDATE
+`
+
+// NO KEY: con FOR UPDATE chocaría con la clave foránea de la auditoría de quien cierra su sesión a la vez.
+func (q *Queries) LockDevice(ctx context.Context, publicID uuid.UUID) (Device, error) {
+	row := q.db.QueryRow(ctx, lockDevice, publicID)
+	var i Device
+	err := row.Scan(
+		&i.ID,
+		&i.PublicID,
+		&i.BranchID,
+		&i.Code,
+		&i.Name,
+		&i.Platform,
+		&i.Status,
+		&i.CredentialHash,
+		&i.LastSeenAt,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
+const lockDeviceCodes = `-- name: LockDeviceCodes :exec
+SELECT pg_advisory_xact_lock(hashtext('devices.code'))
+`
+
+// Dos altas a la vez no calculan el mismo código. La siguiente sentencia ya ve el de quien tenía el turno.
+func (q *Queries) LockDeviceCodes(ctx context.Context) error {
+	_, err := q.db.Exec(ctx, lockDeviceCodes)
+	return err
+}
+
+const updateBranch = `-- name: UpdateBranch :one
+UPDATE branches
+SET name = coalesce($1, name), is_active = coalesce($2, is_active)
+WHERE id = $3
+RETURNING id, public_id, name, is_active
+`
+
+type UpdateBranchParams struct {
+	Name     *string
+	IsActive *bool
+	ID       int64
+}
+
+type UpdateBranchRow struct {
+	ID       int64
+	PublicID uuid.UUID
+	Name     string
+	IsActive bool
+}
+
+func (q *Queries) UpdateBranch(ctx context.Context, arg UpdateBranchParams) (UpdateBranchRow, error) {
+	row := q.db.QueryRow(ctx, updateBranch, arg.Name, arg.IsActive, arg.ID)
+	var i UpdateBranchRow
+	err := row.Scan(
+		&i.ID,
+		&i.PublicID,
+		&i.Name,
+		&i.IsActive,
+	)
+	return i, err
+}
+
+const updateDevice = `-- name: UpdateDevice :exec
+UPDATE devices SET status = $2, branch_id = $3
+WHERE id = $1
+`
+
+type UpdateDeviceParams struct {
+	ID       int64
+	Status   string
+	BranchID int64
+}
+
+func (q *Queries) UpdateDevice(ctx context.Context, arg UpdateDeviceParams) error {
+	_, err := q.db.Exec(ctx, updateDevice, arg.ID, arg.Status, arg.BranchID)
+	return err
+}
+
+const useDevice = `-- name: UseDevice :one
+UPDATE devices SET last_seen_at = now()
+WHERE id = $1 AND status = 'active'
+RETURNING branch_id
+`
+
+// Retiene la fila: quien lo bloquea a la vez espera y cierra también la sesión que se está abriendo.
+func (q *Queries) UseDevice(ctx context.Context, id int64) (int64, error) {
+	row := q.db.QueryRow(ctx, useDevice, id)
+	var branch_id int64
+	err := row.Scan(&branch_id)
+	return branch_id, err
 }

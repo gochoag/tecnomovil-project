@@ -1,7 +1,8 @@
-h1:MJLZUGFCM6T+wYRwodVXmifUjMpkPcr1zu/RJq8KAsA=
+h1:NN6saErRLv5Mo/4KW4tRKbMN/n+aQq2kLRqvvVINOFc=
 20261222000000_app_role.sql h1:cARe3vkN8jZ61phzvZwdnNohT5dAcLXc8oplO1jdf+k=
 20261222031252_create_branches.sql h1:YLUdPGf+VnMuj0MIgUSDtclYr8pSZXCjtvHaFWWbo/U=
 20261222111134_create_core_tables.sql h1:uXgv3NBW0+ZqUXh0SFYWMSty751F6qcqEf+lXh7XKdI=
 20261222111148_core_catalogs_and_permissions.sql h1:Rdacy2gb+eIrG/Y9YKD7OFbCFMMnmS6OQ2F1GUabLxY=
 20261222113856_tighten_core_rules.sql h1:BZgc8cowbFmo/dkHoNR//TR5nwR47E1JGhGNRW4/Kjs=
 20261222133234_roles_and_sign_in.sql h1:TUJaG9UBUSHn1K5BZuwQ8nrePziSCPvC8IAbhx5riY8=
+20261222155418_device_permission.sql h1:Oet0Kf7dNKvKJm8FkGkSI/GO2/bOFfAvoG1kMYZyHg4=

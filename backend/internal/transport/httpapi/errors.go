@@ -11,15 +11,15 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/google/uuid"
 
+	"github.com/gochoag/tecnomovil-project/backend/internal/modules/branches"
 	"github.com/gochoag/tecnomovil-project/backend/internal/modules/identity"
 	"github.com/gochoag/tecnomovil-project/backend/internal/platform/correlation"
 	"github.com/gochoag/tecnomovil-project/backend/internal/workflows/access"
 )
 
 var (
-	errDatabaseUnavailable    = errors.New("la base no responde")
-	errCrossOrigin            = errors.New("petición de otro sitio web")
-	errPasswordChangeRequired = errors.New("la clave es temporal: hay que cambiarla")
+	errDatabaseUnavailable = errors.New("la base no responde")
+	errCrossOrigin         = errors.New("petición de otro sitio web")
 )
 
 // Único lugar donde un error de negocio se vuelve respuesta. Lo que no está aquí es un 500 sin detalle.
@@ -30,12 +30,22 @@ var translations = []struct {
 }{
 	{errDatabaseUnavailable, http.StatusServiceUnavailable, "database_unavailable"},
 	{errCrossOrigin, http.StatusForbidden, "cross_origin_forbidden"},
-	{errPasswordChangeRequired, http.StatusForbidden, "password_change_required"},
 	{access.ErrInvalidCredentials, http.StatusUnauthorized, "invalid_credentials"},
 	{access.ErrSamePassword, http.StatusUnprocessableEntity, "same_password"},
+	{access.ErrForbidden, http.StatusForbidden, "forbidden"},
+	// Iguales a propósito: lo que está fuera de su alcance no se distingue de lo que no existe.
+	{access.ErrOutOfReach, http.StatusNotFound, "not_found"},
+	{branches.ErrNotFound, http.StatusNotFound, "not_found"},
+	{branches.ErrInvalidName, http.StatusUnprocessableEntity, "invalid_name"},
+	{branches.ErrNameTaken, http.StatusConflict, "branch_name_taken"},
+	{branches.ErrDevicePending, http.StatusForbidden, "device_pending"},
+	{branches.ErrDeviceRevoked, http.StatusForbidden, "device_revoked"},
+	{branches.ErrDeviceStatus, http.StatusConflict, "device_status_conflict"},
 	{identity.ErrNoSession, http.StatusUnauthorized, "session_required"},
 	{identity.ErrWrongPassword, http.StatusForbidden, "wrong_password"},
+	{identity.ErrTemporaryPassword, http.StatusForbidden, "password_change_required"},
 	{identity.ErrNoAttempts, http.StatusTooManyRequests, "too_many_attempts"},
+	{identity.ErrPasswordRequired, http.StatusForbidden, "password_sign_in_required"},
 	{identity.ErrWeakPassword, http.StatusUnprocessableEntity, "weak_password"},
 	{identity.ErrWeakPIN, http.StatusUnprocessableEntity, "weak_pin"},
 }
