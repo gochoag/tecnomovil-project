@@ -5,12 +5,30 @@ sql:
     schema: migrations
     queries: internal/modules/branches/query.sql
     gen:
-      go:
+      go: &go
         package: store
         out: internal/modules/branches/internal/store
         sql_package: pgx/v5
         # Sin esto, cada módulo recibe los tipos de las tablas de todos.
         omit_unused_structs: true
+        emit_pointers_for_null_types: true
         overrides:
           - db_type: uuid
             go_type: github.com/google/uuid.UUID
+          - db_type: uuid
+            nullable: true
+            go_type: { import: github.com/google/uuid, type: UUID, pointer: true }
+  - engine: postgresql
+    schema: migrations
+    queries: internal/modules/identity/query.sql
+    gen:
+      go:
+        <<: *go
+        out: internal/modules/identity/internal/store
+  - engine: postgresql
+    schema: migrations
+    queries: internal/modules/audit/query.sql
+    gen:
+      go:
+        <<: *go
+        out: internal/modules/audit/internal/store

@@ -8,10 +8,11 @@ import (
 
 	"github.com/gochoag/tecnomovil-project/backend/internal/bootstrap"
 	"github.com/gochoag/tecnomovil-project/backend/internal/transport/httpapi"
+	"github.com/gochoag/tecnomovil-project/backend/internal/workflows/access"
 )
 
 func main() {
 	bootstrap.Main(4, func(pool *pgxpool.Pool) http.Handler {
-		return httpapi.New(pool, bootstrap.RequiredEnv("WEB_ORIGIN"))
+		return httpapi.New(pool, access.New(pool), bootstrap.RequiredEnv("WEB_ORIGIN"))
 	})
 }

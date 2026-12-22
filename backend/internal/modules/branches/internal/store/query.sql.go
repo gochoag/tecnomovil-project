@@ -12,14 +12,16 @@ import (
 )
 
 const listBranches = `-- name: ListBranches :many
-SELECT public_id, name
+SELECT id, public_id, name, is_active
 FROM branches
 ORDER BY name, id
 `
 
 type ListBranchesRow struct {
+	ID       int64
 	PublicID uuid.UUID
 	Name     string
+	IsActive bool
 }
 
 func (q *Queries) ListBranches(ctx context.Context) ([]ListBranchesRow, error) {
@@ -31,7 +33,12 @@ func (q *Queries) ListBranches(ctx context.Context) ([]ListBranchesRow, error) {
 	var items []ListBranchesRow
 	for rows.Next() {
 		var i ListBranchesRow
-		if err := rows.Scan(&i.PublicID, &i.Name); err != nil {
+		if err := rows.Scan(
+			&i.ID,
+			&i.PublicID,
+			&i.Name,
+			&i.IsActive,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

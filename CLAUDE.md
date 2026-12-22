@@ -14,7 +14,7 @@ Sistema para una tienda de celulares con varias sucursales: monorepo con backend
 | Trabajador, eventos o proveedores externos | `docs/arquitectura-interna-backend.md` §6 | – |
 | POS sin conexión y sincronización | `docs/arquitectura-interna-backend.md` §4 | `docs/plan-verificacion.md` D |
 | Una pantalla web o del POS | «Diseño de interfaces», aquí abajo | `docs/plan-verificacion.md` F01 y F02 |
-| Permisos, sesiones o privacidad | `docs/plan-verificacion.md` A01 y E | – |
+| Permisos, sesiones, claves, equipos o privacidad | `docs/accesos.md` | `docs/plan-verificacion.md` A01 y E |
 | Alcance o prioridad | `docs/plan-implementacion.md` | la casilla de `docs/plan-verificacion.md` |
 | Servidor o despliegue | `deploy/deploy-produccion/README.md` | solo cuando la persona pida desplegar |
 
@@ -45,6 +45,11 @@ Solo lista lo que ya existe. Quien crea una pieza compartida agrega su línea en
 | Usar un servicio dentro de la transacción del caso de uso (Go) | `Bind(tx)` del servicio, como `branches.Service.Bind` |
 | Registrar una ruta y su contrato OpenAPI (Go) | `httpapi.New`, con Huma |
 | Probar contra PostgreSQL sin dejar datos (Go) | `dbtest.Begin`, como en `backend/internal/modules/branches/service_test.go` |
+| Caso de uso que coordina módulos en una transacción y su auditoría (Go) | `backend/internal/workflows/access`, con su `within` |
+| Anotar un cambio o un rechazo en la auditoría (Go) | `audit.Service.Record` |
+| Ruta que exige sesión web (Go) | `sessionGroup` y `sessionFrom` de `backend/internal/transport/httpapi/session.go` |
+| Convertir un error de negocio en respuesta (Go) | una línea en `translations` de `backend/internal/transport/httpapi/errors.go`; el handler devuelve el error tal cual |
+| Probar concurrencia contra PostgreSQL (Go) | `dbtest.Pool`, borrando lo creado |
 | Comprobar que la base rechaza algo (Go) | un caso más en `backend/schema/schema_test.go` |
 | Dirección de la API en la web | `API_URL` de `$app/env/public`; se declara en `web/src/env.ts` |
 | Dirección de la API en el POS | `apiUrl` de `pos/lib/main.dart` |
@@ -81,6 +86,7 @@ Los mocks usan los componentes reales de la web y los datos de la API local; nun
 | `task dev` | PostgreSQL y Mailpit en Docker, migraciones, API y web con recarga, en una consola. Lee `deploy/deploy-dev/.env` |
 | `task services` / `task api` / `task web` | lo mismo, una consola por parte y con el PostgreSQL del equipo. La API lee `backend/.env` |
 | `task worker` | el trabajador |
+| `task admin -- create-jefa` | registra a una dueña o un dueño. `task admin -- reset-password usuario` pone una clave temporal |
 | `task pos -- -d windows` | el POS en el dispositivo elegido |
 | `task mock` | los dos servidores temporales de los mocks de `design/`: vista completa (4500) y varias pantallas (4501) |
 | `task db` / `task down` | levanta y migra el PostgreSQL de Docker / detiene todos los contenedores |
@@ -98,7 +104,7 @@ Los mocks usan los componentes reales de la web y los datos de la API local; nun
 - Air, sqlc, Atlas y lefthook llegan solos, con la versión fijada en `Taskfile.yml`; no se instalan a mano.
 
 ## Reglas fijas
-- **Monolito modular con hexagonal selectiva**: los módulos no se importan entre sí y cada uno escribe solo sus tablas. Lo que cruza módulos lo coordina un caso de uso en `backend/internal/workflows` (la carpeta nace con el primero), con una sola transacción. Un puerto o un `domain/` se crea solo cuando cumple el criterio de `docs/estandares-backend-go.md` §1.
+- **Monolito modular con hexagonal selectiva**: los módulos no se importan entre sí y cada uno escribe solo sus tablas. Lo que cruza módulos lo coordina un caso de uso en `backend/internal/workflows`, con una sola transacción. Un puerto o un `domain/` se crea solo cuando cumple el criterio de `docs/estandares-backend-go.md` §1.
 - **El código manda sobre el contrato**: OpenAPI se genera desde las rutas de Huma. No hay una spec escrita a mano.
 - Las tablas se describen en SQL, en `backend/schema`: un archivo por módulo, numerado para que cada uno solo dependa de los anteriores. El ejecutable consulta con sqlc y pgx. SQL a mano en el `query.sql` de cada módulo, nunca concatenado con texto.
 - `backend/internal/modules/*/internal/store/` es **generado** por sqlc: no se edita a mano.

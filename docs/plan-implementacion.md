@@ -1,6 +1,6 @@
 # Tecnomóvil · Plan de implementación
 
-Una empresa, varias sucursales y terminales configurables. Tres sucursales y tres cajas simultáneas son el punto de partida de las pruebas. El diseño no establece un máximo. **Estado actual** · Esqueleto ejecutable de API, trabajador, web y POS en las tres modalidades. Las funciones de la tienda siguen pendientes de implementación.
+Una empresa, varias sucursales y terminales configurables. Tres sucursales y tres cajas simultáneas son el punto de partida de las pruebas. El diseño no establece un máximo. **Estado actual** · Esqueleto ejecutable de API, trabajador, web y POS en las tres modalidades. La API ya permite ingresar en la web; las demás funciones de la tienda siguen pendientes.
 
 ## Por dónde empezar
 
@@ -9,6 +9,7 @@ Una empresa, varias sucursales y terminales configurables. Tres sucursales y tre
 3. [Estándares de Go](estandares-backend-go.md) · Estructura, SOLID, errores y revisión entre compañeros.
 4. [Convenciones de PostgreSQL](convenciones-postgresql.md) · Tipos, estados, catálogos, índices, integridad y migraciones.
 5. [Modelo de datos](modelo-datos.md) · Tablas por módulo, su propietario, las reglas que protege la base y las decisiones de la tienda.
+6. [Accesos](accesos.md) · Permisos de cada puesto, sesiones, claves, PIN y equipos.
 
 ## Decisiones y alcance
 
@@ -31,13 +32,13 @@ El efecto de cada una en las tablas está en el [modelo de datos](modelo-datos.m
 | Precios y ofertas | Un precio para toda la tienda, con excepciones por sucursal. Nunca se rebaja a mano: solo ofertas con fechas y combos. | – |
 | Pagos | Efectivo y transferencia, combinables. La transferencia se confirma cuando se ve en el banco. | – |
 | Devoluciones | Cambio por otro producto o devolución del dinero, en la sucursal donde se compró y con aprobación de la dueña o el dueño. Un celular no se devuelve: solo se recibe por garantía, con falla de fábrica, para enviarlo al fabricante. | Plazos, motivos y qué recibe el cliente mientras responde el fabricante. A06. |
-| Caja | Un cajón por local. Los celulares venden contra ese cajón. Solo el cajero abre, retira y cierra. | – |
+| Caja | Un cajón por local. Los celulares venden contra ese cajón. La abren, retiran y cierran el cajero y la dueña o el dueño; el empleado no. | – |
 | Productos | Celulares nuevos, iPhone open box sin garantía y con precio por equipo, accesorios, láminas de hidrogel, recargas de monto fijo y pedidos pagados por adelantado. | – |
 | Inventario inicial | No hay archivo que importar: se registra desde cero y se cuenta cada local. | H01. |
 | Facturación electrónica | Fuera de las primeras entregas. Cada línea de venta guarda desde el inicio su tarifa e importe de IVA. Hoy la tienda entrega solo un recibo interno. | Qué comprobante corresponde mientras tanto. A03. |
 | Venta sin internet | El POS sigue vendiendo sin conexión en Windows y Android. La base lo contempla desde el inicio. Se programa después de la venta en línea y antes de abrir en la tienda. Los cortes son raros, alrededor de uno al mes. Cada equipo vende todo lo de su local, celulares incluidos, y envía lo suyo directo al servidor. Efectivo sin tope: solo avisa. Si dos equipos venden la última unidad, se guardan las dos ventas y se revisa el conteo. | Pérdida o daño de un equipo con ventas sin enviar. A04. |
-| Ingreso | Sesiones guardadas en el servidor, que se pueden revocar. PIN para cambiar de cajero en el POS. | Duración, recuperación y reglas sin conexión. E02. |
-| Personas | Dueña o dueño, cajero y empleado, sin administrador, cada uno en sus sucursales asignadas. Todos venden y cobran. Los costes los ve solo la dueña o el dueño. El cliente es una ficha, sin cuenta en la web. | La matriz de permisos con ejemplos. A01. |
+| Ingreso | Sesiones guardadas en el servidor, que se pueden revocar: 7 días en la web y 12 horas en el POS. PIN o huella para cambiar de persona en el POS. Clave olvidada: clave temporal o enlace al correo. Está en [accesos](accesos.md). | Reglas sin conexión, verificación en dos pasos y servicio de correo. E02. |
+| Personas | Dueña o dueño, cajero y empleado, sin administrador, cada uno en sus sucursales asignadas. Todos venden y cobran. Los costes los ve solo la dueña o el dueño. El cliente es una ficha, sin cuenta en la web. La [matriz de permisos](accesos.md#1-puestos) se puede cambiar desde una pantalla. | Clientes y traslados, con su módulo. A01. |
 | Equipos | 3 PC, 1 laptop y el celular de cada persona. | Sistemas, impresoras y lectores. A05. |
 
 ### Orden de construcción

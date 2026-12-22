@@ -25,7 +25,7 @@ flowchart TD
 | Necesidad | Mecanismo | Ejemplo |
 |---|---|---|
 | Una regla pertenece a un módulo | Método de su servicio | Catálogo publica una versión de precios. |
-| Un fallo invalida toda la acción local | Un caso de uso llama a los servicios en orden dentro de `Within` | Si falla Caja, se deshacen también venta y consumo de inventario. |
+| Un fallo invalida toda la acción local | Un caso de uso llama a los servicios en orden dentro de `within` | Si falla Caja, se deshacen también venta y consumo de inventario. |
 | El trabajo puede completarse después | Evento duradero en `outbox` y trabajador con reintentos | Crear y enviar un documento vinculado a una venta ya confirmada. |
 | Hace falta leer varias áreas | SQL parametrizado de lectura en `reporting` | Resumen del turno con ventas, líneas y pagos agregados por separado. |
 | Hay un proveedor externo | Adaptador con referencia estable y estado persistido | Preguntar por un pago de resultado incierto antes de decidir la siguiente acción. |
@@ -81,7 +81,7 @@ El adaptador HTTP transforma la petición en un comando tipado. El caso de uso d
 
 ## 3. Quién abre y cierra la transacción
 
-El caso de uso elige el límite. Una función de infraestructura `Within` abre la transacción, construye un conjunto de servicios limitado a ese flujo y ejecuta la función recibida. Cada `Bind(tx)` usa `store.New(tx)` con **el mismo** `pgx.Tx`. La conexión procede de un único pool por proceso. Los servicios reciben consultas tipadas, sin acceso al pool ni a `Commit`.
+El caso de uso elige el límite. Su función `within`, sobre `pgx.BeginFunc`, abre la transacción, construye los servicios de ese flujo y ejecuta la función recibida (ejemplo: `backend/internal/workflows/access`). Cada `Bind(tx)` usa `store.New(tx)` con **el mismo** `pgx.Tx`. La conexión procede de un único pool por proceso. Los servicios reciben consultas tipadas, sin acceso al pool ni a `Commit`.
 
 En la confirmación de venta, Catálogo resuelve una cotización versionada, Ventas calcula y conserva las líneas y sus importes, e Inventario devuelve las unidades y movimientos consumidos. Modelar importes finales en unidades menores con moneda explícita, tasas y costes con decimales exactos. Compartir ejemplos de redondeo entre Go y Dart.
 
@@ -90,7 +90,7 @@ En la confirmación de venta, Catálogo resuelve una cotización versionada, Ven
 1. Antes de abrir la transacción, autenticar y validar la estructura, el tamaño y la versión. Resolver empleado, dispositivo y sucursal desde la sesión y la autorización comprobada. Comprobar acceso a la operación también en cada reenvío y consulta de estado, conforme a la [guía de autorización de OWASP](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html).
 2. Dentro, reclamar la clave de operación. Si ya existe, comprobar alcance y huella. Un duplicado válido devuelve el resultado original aunque el turno se haya cerrado después. Si es nueva, comprobar reglas mutables de acceso, turno, precios, existencias y pago con los bloqueos necesarios.
 3. Ejecutar las llamadas en serie. El contexto transmite cancelación y plazo. La transacción se pasa explícitamente al construir los servicios. Quedan prohibidos los `BEGIN` anidados, las consultas por otra conexión y las goroutines que compartan la transacción. Reutilizar funciones internas que acepten los servicios del flujo cuando se compongan casos.
-4. Persistir auditoría, eventos y resultado. Solo `Within` hace `COMMIT` al terminar correctamente. Ante error o pánico, intentar `ROLLBACK` con un plazo de limpieza independiente. El resultado se entrega al cliente únicamente tras confirmar. Los intentos fallidos que deban auditarse se registran aparte, con su estado real.
+4. Persistir auditoría, eventos y resultado. Solo `within` hace `COMMIT` al terminar correctamente. Ante error o pánico, intentar `ROLLBACK` con un plazo de limpieza independiente. El resultado se entrega al cliente únicamente tras confirmar. Los intentos fallidos que deban auditarse se registran aparte, con su estado real.
 5. Si se corta la conexión durante `COMMIT`, tratar el resultado como desconocido. Consultar por el ID original y, cuando proceda, repetir exactamente el comando. Mantener bloqueado el intento local y evitar un segundo cobro.
 
 ## 4. Casos de tienda y puntos de fallo

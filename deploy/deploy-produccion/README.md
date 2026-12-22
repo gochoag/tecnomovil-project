@@ -18,6 +18,7 @@ Sigue la guía de `infra-vps-tecnomovil`. Forma: web estática + API, con un par
 
 ## Falta para el primer despliegue
 
-1. Dominios de la web y de la API, con su DNS en Cloudflare.
+1. Dominios de la web y de la API, con su DNS en Cloudflare. Deben compartir el dominio principal, como `tienda.com` y `api.tienda.com`: si no, el navegador no envía la cookie de la sesión.
 2. Alta de `tecnomovil` en `projects.yml` y entrega al administrador (guía 03).
 3. `.github/workflows/deploy.yml` desde la plantilla de la guía, con `env_prueba` para `DATABASE_URL` y `WEB_ORIGIN`. No se añade antes: cada merge a `main` intentaría desplegar.
+4. Primera dueña o primer dueño, después de migrar: `docker exec -it <contenedor de app> /app/admin create-jefa`.

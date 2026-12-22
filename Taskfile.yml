@@ -86,6 +86,13 @@ tasks:
       HTTP_ADDR: 127.0.0.1:8092
     cmd: go run ./cmd/worker
 
+  admin:
+    desc: "Tareas del servidor: task admin -- create-jefa, o task admin -- reset-password usuario"
+    dir: backend
+    dotenv: ["{{.ROOT_DIR}}/{{.DOTENV}}"]
+    interactive: true
+    cmd: go run ./cmd/admin {{.CLI_ARGS}}
+
   web:
     desc: "Consolas: arranca la web con recarga (http://localhost:5173)"
     dir: web

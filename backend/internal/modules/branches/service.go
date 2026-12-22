@@ -11,10 +11,12 @@ import (
 	"github.com/gochoag/tecnomovil-project/backend/internal/modules/branches/internal/store"
 )
 
-// Branch es una sucursal con su identificador público.
+// Branch es una sucursal. ID relaciona módulos y nunca sale de la API.
 type Branch struct {
+	ID       int64
 	PublicID uuid.UUID
 	Name     string
+	IsActive bool
 }
 
 // Service reúne las operaciones sobre sucursales.
