@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -12,7 +11,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/gochoag/tecnomovil-project/backend/internal/modules/branches"
 	"github.com/gochoag/tecnomovil-project/backend/internal/modules/identity"
@@ -38,73 +36,12 @@ func setup(t *testing.T) fixture {
 	t.Helper()
 	tx := dbtest.Begin(t)
 	dbtest.InitialRoles(t, tx)
-	f := fixture{Service: New(nil).Bind(poolTx{tx, t, new(bool)}), t: t, tx: tx, ctx: correlation.Start(t.Context())}
+	f := fixture{Service: New(nil).Bind(dbtest.AsPool(t, tx)), t: t, tx: tx, ctx: correlation.Start(t.Context())}
 	if err := tx.QueryRow(t.Context(), "INSERT INTO employees (full_name, username, password_hash) VALUES ('Ana', $1, $2) RETURNING id, public_id",
 		anaUser, dbtest.SecretHash(anaPassword)).Scan(&f.ana, &f.anaRef); err != nil {
 		t.Fatal(err)
 	}
 	return f
-}
-
-// poolTx hace de pool: con la transacción de un caso de uso abierta, lo que no va por ella iría por otra conexión.
-type poolTx struct {
-	pgx.Tx
-	t    *testing.T
-	busy *bool
-}
-
-func (p poolTx) Begin(ctx context.Context) (pgx.Tx, error) {
-	tx, err := p.Tx.Begin(ctx)
-	*p.busy = true
-	return openTx{tx, p.busy}, err
-}
-
-var (
-	writeRe = regexp.MustCompile(`\b(INSERT|UPDATE|DELETE)\b`)
-	// Contar un intento, darlo por bueno y anotar un rechazo no son parte de un cambio.
-	looseWriteRe = regexp.MustCompile(`^-- name: (ReservePasswordAttempt|ReservePINAttempt|AcceptPassword|AcceptPIN|InsertEntry) `)
-)
-
-func (p poolTx) check(sql string) {
-	if *p.busy {
-		p.t.Errorf("fuera de la transacción del caso de uso: %s", sql)
-	}
-	if writeRe.MatchString(sql) && !looseWriteRe.MatchString(sql) {
-		p.t.Errorf("escribe sin una transacción abierta: %s", sql)
-	}
-}
-
-func (p poolTx) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
-	p.check(sql)
-	if slices.Contains(args, any("succeeded")) {
-		p.t.Errorf("anota que se hizo sin una transacción abierta: %s", sql)
-	}
-	return p.Tx.Exec(ctx, sql, args...)
-}
-
-func (p poolTx) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
-	p.check(sql)
-	return p.Tx.Query(ctx, sql, args...)
-}
-
-func (p poolTx) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
-	p.check(sql)
-	return p.Tx.QueryRow(ctx, sql, args...)
-}
-
-type openTx struct {
-	pgx.Tx
-	busy *bool
-}
-
-func (tx openTx) Commit(ctx context.Context) error {
-	*tx.busy = false
-	return tx.Tx.Commit(ctx)
-}
-
-func (tx openTx) Rollback(ctx context.Context) error {
-	*tx.busy = false
-	return tx.Tx.Rollback(ctx)
 }
 
 func (f fixture) exec(sql string, args ...any) {
@@ -128,23 +65,9 @@ func (f fixture) signIn() (identity.OpenedSession, identity.Session) {
 	return opened, session
 }
 
-// history devuelve lo que anotó la petición de la prueba, en orden: acción, resultado, motivo, persona, objeto,
-// equipo, sucursal y datos nuevos.
 func (f fixture) history() []string {
 	f.t.Helper()
-	rows, err := f.tx.Query(f.t.Context(), `
-		SELECT concat_ws(' ', a.action, a.outcome, a.reason, 'por=' || coalesce(a.employee_id::text, 'nadie'),
-			a.entity_type || '=' || a.entity_public_id, 'equipo=' || d.code, 'en=' || b.name, a.changes)
-		FROM audit_log a LEFT JOIN devices d ON d.id = a.device_id LEFT JOIN branches b ON b.id = a.branch_id
-		WHERE a.correlation_id = $1 ORDER BY a.id`, correlation.ID(f.ctx))
-	if err != nil {
-		f.t.Fatal(err)
-	}
-	entries, err := pgx.CollectRows(rows, pgx.RowTo[string])
-	if err != nil {
-		f.t.Fatal(err)
-	}
-	return entries
+	return dbtest.History(f.ctx, f.t, f.tx)
 }
 
 func (f fixture) wantHistory(want ...string) {
@@ -321,8 +244,8 @@ func TestBranches(t *testing.T) {
 		person identity.Person
 		want   []string
 	}{
-		{"solo las suyas, cada una con su puesto y sus permisos", identity.Person{EmployeeID: f.ana}, []string{"Acceso Centro: Puesto cashier [device.revoke]", "Acceso Norte: Puesto seller []"}},
-		{"la dueña, todas las activas y sin puesto", owner, []string{"Acceso Centro:  [device.revoke]", "Acceso Norte:  [device.revoke]", "Acceso Sur:  [device.revoke]"}},
+		{"solo las suyas, cada una con su puesto y sus permisos", identity.Person{EmployeeID: f.ana}, []string{"Acceso Centro: Puesto cashier [catalog.edit device.revoke]", "Acceso Norte: Puesto seller []"}},
+		{"la dueña, todas las activas y sin puesto", owner, []string{"Acceso Centro:  [catalog.edit device.revoke]", "Acceso Norte:  [catalog.edit device.revoke]", "Acceso Sur:  [catalog.edit device.revoke]"}},
 		{"quien no tiene sucursal, ninguna", identity.Person{EmployeeID: -1}, []string{}},
 	} {
 		if got := list(tt.person); !slices.Equal(got, tt.want) {
@@ -370,23 +293,6 @@ func TestNew(t *testing.T) {
 	}
 }
 
-// failingTx falla al anotar la auditoría, el último paso de cada caso de uso.
-type failingTx struct{ pgx.Tx }
-
-var errAudit = errors.New("fallo de prueba")
-
-func (tx failingTx) Begin(ctx context.Context) (pgx.Tx, error) {
-	inner, err := tx.Tx.Begin(ctx)
-	return failingTx{inner}, err
-}
-
-func (tx failingTx) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
-	if strings.Contains(sql, "INSERT INTO audit_log") {
-		return pgconn.CommandTag{}, errAudit
-	}
-	return tx.Tx.Exec(ctx, sql, args...)
-}
-
 // Sin auditoría no hay cambio: todo se revierte.
 func TestLateFailureRollsBack(t *testing.T) {
 	const state = `
@@ -413,7 +319,7 @@ func TestLateFailureRollsBack(t *testing.T) {
 	luis, sofia, cashier := s.web("luis").EmployeePublicID, s.web("sofia").EmployeePublicID, s.role("cashier")
 	s.exec("UPDATE employees SET is_active = false WHERE username = 'acceso.sofia'")
 	unused := s.newRole("Acceso Técnico")
-	broken := New(nil).Bind(failingTx{f.tx})
+	broken := New(nil).Bind(dbtest.FailingAudit{Tx: f.tx})
 	read := func() (s string) {
 		t.Helper()
 		if err := f.tx.QueryRow(t.Context(), state).Scan(&s); err != nil {
@@ -485,7 +391,7 @@ func TestLateFailureRollsBack(t *testing.T) {
 		"cambiar de persona": func() error { _, err := broken.SwitchPerson(f.ctx, "ZZA1", "acceso.luis", pin); return err },
 		"PIN incorrecto":     func() error { _, err := broken.SwitchPerson(f.ctx, "ZZA1", "acceso.luis", "1470"); return err },
 	} {
-		if err := do(); !errors.Is(err, errAudit) {
+		if err := do(); !errors.Is(err, dbtest.ErrAudit) {
 			t.Errorf("%s: %v, se esperaba el fallo de la auditoría", name, err)
 		}
 		if after := read(); after != before {

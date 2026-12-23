@@ -18,7 +18,8 @@ import (
 
 const pin = "2580"
 
-// newShop agrega a la tienda dos equipos activos y uno en espera en Centro, y uno en Norte. La credencial de cada uno es su código.
+// newShop agrega a la tienda dos equipos activos y uno en espera en Centro, y dos en Norte. La credencial de cada uno es su
+// código. También un producto con su presentación.
 func newShop(t *testing.T) server {
 	t.Helper()
 	s := newServer(t)
@@ -33,6 +34,11 @@ func newShop(t *testing.T) server {
 			d.branch, d.code, d.platform, d.status, token.Hash(d.code))
 	}
 	s.exec("INSERT INTO roles (name) VALUES ('Http Libre')")
+	s.exec("INSERT INTO categories (name) VALUES ('Http Celulares')")
+	s.exec("INSERT INTO brands (name) VALUES ('Http Samsung')")
+	s.exec(`INSERT INTO products (category_id, brand_id, tax_class_id, name)
+		SELECT c.id, b.id, t.id, 'Http A15' FROM categories c, brands b, tax_classes t WHERE c.name = 'Http Celulares' AND b.name = 'Http Samsung' AND t.code = 'standard'`)
+	s.exec("INSERT INTO product_variants (product_id, sku, name, tracking) SELECT id, 'HTTP-1', '128 GB', 'unit' FROM products WHERE name = 'Http A15'")
 	return s
 }
 
@@ -55,6 +61,11 @@ func (s server) expand(text string) string {
 	}
 	replace("puesto de cajero", "roles WHERE code = 'cashier'")
 	replace("puesto libre", "roles WHERE name = 'Http Libre'")
+	replace("categoría", "categories WHERE name = 'Http Celulares'")
+	replace("marca", "brands WHERE name = 'Http Samsung'")
+	replace("impuesto", "tax_classes WHERE code = 'standard'")
+	replace("producto", "products WHERE name = 'Http A15'")
+	replace("presentación", "product_variants WHERE sku = 'HTTP-1'")
 	return strings.ReplaceAll(text, "{nada}", uuid.NewString())
 }
 
@@ -84,6 +95,10 @@ const (
 
 // onlyOwner es lo que se espera de una ruta que solo usa la dueña o el dueño.
 func onlyOwner(want string) [4]string { return [4]string{want, forbidden, forbidden, forbidden} }
+
+// editors es lo que se espera de una ruta que cambia el catálogo; anyone, de una que solo lo muestra.
+func editors(want string) [4]string { return [4]string{want, want, forbidden, forbidden} }
+func anyone(want string) [4]string  { return [4]string{want, want, want, want} }
 
 // Cada puesto contra cada ruta de administración, con objetos de su sucursal, de otra y que no existen.
 func TestRoutesByRole(t *testing.T) {
@@ -142,6 +157,29 @@ func TestRoutesByRole(t *testing.T) {
 		{"update-role", "PATCH", "/roles/{puesto de cajero}", `{"is_active":false}`, onlyOwner("409 role_in_use")},
 		{"update-role", "PATCH", "/roles/{puesto de cajero}", `{"permissions":[]}`, onlyOwner("200")},
 		{"update-role", "PATCH", "/roles/{nada}", `{"permissions":[]}`, onlyOwner(hidden)},
+		// Catálogo: a quien no lo edita no se le dice si lo que pide existe.
+		{"list-categories", "GET", "/categories", "", anyone("200")},
+		{"create-category", "POST", "/categories", `{"name":"Http Micas"}`, editors("201")},
+		{"create-category", "POST", "/categories", `{"name":"HTTP celulares"}`, editors("409 category_name_taken")},
+		{"update-category", "PATCH", "/categories/{categoría}", `{"is_active":false}`, editors("200")},
+		{"update-category", "PATCH", "/categories/{nada}", `{"is_active":false}`, editors(hidden)},
+		{"list-brands", "GET", "/brands", "", anyone("200")},
+		{"create-brand", "POST", "/brands", `{"name":"Http Xiaomi"}`, editors("201")},
+		{"create-brand", "POST", "/brands", `{"name":"HTTP samsung"}`, editors("409 brand_name_taken")},
+		{"update-brand", "PATCH", "/brands/{marca}", `{"is_active":false}`, editors("200")},
+		{"update-brand", "PATCH", "/brands/{nada}", `{"is_active":false}`, editors(hidden)},
+		{"list-tax-classes", "GET", "/tax-classes", "", anyone("200")},
+		{"list-products", "GET", "/products?search=http", "", anyone("200")},
+		{"get-product", "GET", "/products/{producto}", "", anyone("200")},
+		{"get-product", "GET", "/products/{nada}", "", anyone(hidden)},
+		{"create-product", "POST", "/products", `{"name":"Http A16","category_id":"{categoría}","tax_class_id":"{impuesto}","variants":[{"tracking":"unit"}]}`, editors("201")},
+		{"create-product", "POST", "/products", `{"name":"Http A16","category_id":"{nada}","tax_class_id":"{impuesto}","variants":[{"tracking":"unit"}]}`, editors(hidden)},
+		{"update-product", "PATCH", "/products/{producto}", `{"is_active":false}`, editors("200")},
+		{"update-product", "PATCH", "/products/{nada}", `{"is_active":false}`, editors(hidden)},
+		{"create-variant", "POST", "/products/{producto}/variants", `{"name":"256 GB","tracking":"unit"}`, editors("201")},
+		{"create-variant", "POST", "/products/{nada}/variants", `{"name":"256 GB","tracking":"unit"}`, editors(hidden)},
+		{"update-variant", "PATCH", "/variants/{presentación}", `{"is_active":false}`, editors("200")},
+		{"update-variant", "PATCH", "/variants/{nada}", `{"is_active":false}`, editors(hidden)},
 	}
 	s := newShop(t)
 	tokens := map[string]string{}
@@ -379,10 +417,10 @@ func TestGetSessionPermissionsAndDevice(t *testing.T) {
 		}
 		return b
 	}
-	revoke, none := []string{"device.revoke"}, []string{}
+	cashier, none := []string{"catalog.edit", "device.revoke"}, []string{}
 	for person, want := range map[string][]branch{
-		"dueña":    {{"Http Centro", revoke}, {"Http Norte", revoke}},
-		"cajero":   {{"Http Centro", revoke}, {"Http Norte", none}},
+		"dueña":    {{"Http Centro", cashier}, {"Http Norte", cashier}},
+		"cajero":   {{"Http Centro", cashier}, {"Http Norte", none}},
 		"empleado": {{"Http Centro", none}},
 	} {
 		web := read(s.call("GET", "/session", s.signIn(person), ""))

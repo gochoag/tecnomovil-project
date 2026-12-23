@@ -11,6 +11,7 @@ import (
 
 	"github.com/gochoag/tecnomovil-project/backend/internal/platform/correlation"
 	"github.com/gochoag/tecnomovil-project/backend/internal/workflows/access"
+	"github.com/gochoag/tecnomovil-project/backend/internal/workflows/products"
 )
 
 // Pinger comprueba que la base responde.
@@ -25,7 +26,7 @@ type readyOutput struct {
 }
 
 // New construye las rutas. webOrigin es el único origen de navegador admitido.
-func New(db Pinger, svc *access.Service, webOrigin string) http.Handler {
+func New(db Pinger, svc *access.Service, productSvc *products.Service, webOrigin string) http.Handler {
 	// Un sitio ajeno no puede usar la cookie de quien ya ingresó. El POS no es un navegador y pasa.
 	csrf := http.NewCrossOriginProtection()
 	if err := csrf.AddTrustedOrigin(webOrigin); err != nil {
@@ -48,6 +49,7 @@ func New(db Pinger, svc *access.Service, webOrigin string) http.Handler {
 	registerDevices(api, svc)
 	registerEmployees(api, svc)
 	registerRoles(api, svc)
+	registerCatalog(api, svc, productSvc)
 
 	huma.Get(api, "/ready", func(ctx context.Context, _ *struct{}) (*readyOutput, error) {
 		ctx, cancel := context.WithTimeout(ctx, 2*time.Second)

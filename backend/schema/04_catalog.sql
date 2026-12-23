@@ -52,6 +52,8 @@ CREATE TABLE products (
   CONSTRAINT products_name_check CHECK (btrim(name) <> '')
 );
 
+-- Con dos fichas del mismo producto, sus existencias quedarían repartidas.
+CREATE UNIQUE INDEX products_name_uidx ON products (brand_id, lower(name)) NULLS NOT DISTINCT;
 CREATE INDEX products_published_idx ON products (category_id, name) WHERE is_published AND is_active;
 
 CREATE TABLE product_variants (
@@ -60,7 +62,7 @@ CREATE TABLE product_variants (
   product_id bigint NOT NULL REFERENCES products (id) ON DELETE RESTRICT,
   sku text NOT NULL UNIQUE,
   barcode text UNIQUE,
-  -- Lo que la distingue dentro del producto: «128 GB azul».
+  -- Lo que la distingue dentro del producto: «128 GB azul». Vacío si es la única.
   name text NOT NULL,
   condition text NOT NULL DEFAULT 'new',
   -- unit: por IMEI. quantity: por cantidad. none: sin existencias, como una recarga.
@@ -76,7 +78,7 @@ CREATE TABLE product_variants (
   CONSTRAINT product_variants_open_box_check CHECK (condition = 'new' OR (tracking = 'unit' AND warranty_days = 0))
 );
 
-CREATE INDEX product_variants_product_idx ON product_variants (product_id);
+CREATE UNIQUE INDEX product_variants_name_uidx ON product_variants (product_id, condition, lower(name));
 
 -- No se edita: un precio nuevo es otra fila. Rige la de inicio más reciente; una oferta vigente gana al
 -- precio normal y, dentro de cada tipo, el de la sucursal gana al general.

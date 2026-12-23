@@ -155,6 +155,8 @@ Un accesorio devuelto pasa a inspección antes de volver a estar disponible. Un 
 
 En accesos: equipo → persona → puesto → sesiones. Quien cambia a una persona retiene también su propia fila, y las dos en orden de ID: dos dueños que se dan de baja a la vez esperan en lugar de trabarse. Una fila que mencionan otras tablas, como un equipo, se retiene con `FOR NO KEY UPDATE`. `FOR UPDATE` choca con la clave foránea de cada alta que la menciona, incluida la auditoría, y puede causar un interbloqueo.
 
+En el catálogo: producto o presentación → turno del SKU → índices únicos. El turno es un bloqueo consultivo de la transacción, y quien registra una presentación espera a quien registra otra: así dos altas a la vez no calculan el mismo número. Cada corrección retiene una sola fila.
+
 Usar `Read Committed` con restricciones, escrituras condicionales y bloqueos concretos. Para reglas entre varias filas sin una fila común que bloquear, diseñar una fila de control o evaluar `Serializable` con pruebas de conflicto. En `40001` o `40P01`, permitir inicialmente dos reintentos adicionales con espera aleatoria y plazo global, repitiendo la [transacción completa](https://www.postgresql.org/docs/17/mvcc-serialization-failure-handling.html) con la misma identidad. No repetir automáticamente cobros externos ni errores de negocio.
 
 | Acceso o garantía | Diseño inicial para las migraciones |

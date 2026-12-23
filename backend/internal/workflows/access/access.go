@@ -63,6 +63,22 @@ func (s *Service) change(ctx context.Context, entry audit.Entry, fn func(*Servic
 	return err
 }
 
+// Change ejecuta un cambio de otro caso de uso que no es de ninguna sucursal: comprueba el permiso de la persona, y fn y su
+// auditoría van en la misma transacción.
+func (s *Service) Change(ctx context.Context, session identity.Session, permission string, entry audit.Entry, fn func(pgx.Tx, *audit.Entry) error) error {
+	entry.EmployeeID, entry.DeviceID = session.EmployeeID, session.DeviceID
+	return s.change(ctx, entry, func(s *Service, e *audit.Entry) error {
+		reachable, err := s.Branches(ctx, session.Person)
+		if err != nil {
+			return err
+		}
+		if err := authorize(session.Person, reachable, permission, anyBranch); err != nil {
+			return err
+		}
+		return fn(s.db.(pgx.Tx), e) // within la acaba de abrir
+	})
+}
+
 // deny anota un rechazo y devuelve su causa.
 func (s *Service) deny(ctx context.Context, entry audit.Entry, reason string, cause error) error {
 	entry.Denied, entry.Reason = true, reason

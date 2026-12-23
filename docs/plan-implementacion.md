@@ -1,6 +1,6 @@
 # Tecnomóvil · Plan de implementación
 
-Una empresa, varias sucursales y terminales configurables. Tres sucursales y tres cajas simultáneas son el punto de partida de las pruebas. El diseño no establece un máximo. **Estado actual** · Esqueleto ejecutable de API, trabajador, web y POS en las tres modalidades. La API ya permite ingresar en la web; las demás funciones de la tienda siguen pendientes.
+Una empresa, varias sucursales y terminales configurables. Tres sucursales y tres cajas simultáneas son el punto de partida de las pruebas. El diseño no establece un máximo. **Estado actual** · Esqueleto ejecutable de API, trabajador, web y POS en las tres modalidades. La API ya tiene los accesos (sesiones, sucursales, equipos, personas y puestos) y el catálogo de productos; las demás funciones de la tienda siguen pendientes.
 
 ## Por dónde empezar
 
@@ -44,7 +44,7 @@ El efecto de cada una en las tablas está en el [modelo de datos](modelo-datos.m
 ### Orden de construcción
 
 1. **Diseño de la base de datos**, completo y revisado antes de programar los módulos: el [modelo de datos](modelo-datos.md).
-2. **Backend por módulo**: accesos y sucursales, catálogo, inventario, caja y venta.
+2. **Backend por módulo**: accesos y sucursales, catálogo, inventario, caja y venta. El catálogo va en cuatro entregas: categorías, marcas, productos y presentaciones (hecha); precios, ofertas y su consulta desde el POS; combos; y el catálogo público.
 3. **Pantallas**, con su mock aprobado, cuando el backend de su módulo funciona.
 4. **Venta sin conexión** en el POS, y después el piloto.
 

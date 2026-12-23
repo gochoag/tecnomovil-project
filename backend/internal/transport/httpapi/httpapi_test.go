@@ -47,7 +47,7 @@ func TestAPI(t *testing.T) {
 				req.Header.Set("Access-Control-Request-Method", "POST")
 			}
 			res := httptest.NewRecorder()
-			New(tt.db, nil, web).ServeHTTP(res, req)
+			New(tt.db, nil, nil, web).ServeHTTP(res, req)
 
 			if res.Code != tt.status {
 				t.Errorf("estado = %d, se esperaba %d", res.Code, tt.status)
@@ -74,7 +74,7 @@ func TestPreflight(t *testing.T) {
 		req.Header.Set("Access-Control-Request-Method", method)
 		req.Header.Set("Access-Control-Request-Headers", "content-type")
 		res := httptest.NewRecorder()
-		New(nil, nil, webOrigin).ServeHTTP(res, req)
+		New(nil, nil, nil, webOrigin).ServeHTTP(res, req)
 		h := res.Header()
 		if res.Code != http.StatusNoContent || h.Get("Access-Control-Allow-Origin") != webOrigin ||
 			h.Get("Access-Control-Allow-Credentials") != "true" || h.Get("Access-Control-Allow-Headers") != "Content-Type" ||
@@ -95,7 +95,7 @@ func TestUnknownRoutes(t *testing.T) {
 		{"PATCH", "/session", http.StatusMethodNotAllowed, "method_not_allowed"},
 	} {
 		res := httptest.NewRecorder()
-		New(nil, nil, webOrigin).ServeHTTP(res, httptest.NewRequest(tt.method, tt.path, nil))
+		New(nil, nil, nil, webOrigin).ServeHTTP(res, httptest.NewRequest(tt.method, tt.path, nil))
 		var body struct {
 			Status        int
 			Code          string
@@ -114,7 +114,7 @@ func TestUnknownRoutes(t *testing.T) {
 // Las rutas que sí existen conservan sus parámetros.
 func TestRouteParameters(t *testing.T) {
 	res := httptest.NewRecorder()
-	New(nil, nil, webOrigin).ServeHTTP(res, httptest.NewRequest("GET", "/schemas/ApiError.json", nil))
+	New(nil, nil, nil, webOrigin).ServeHTTP(res, httptest.NewRequest("GET", "/schemas/ApiError.json", nil))
 	if res.Code != http.StatusOK || !strings.Contains(res.Body.String(), "correlation_id") {
 		t.Errorf("%d %s", res.Code, res.Body)
 	}
@@ -139,9 +139,11 @@ func TestContractSecurity(t *testing.T) {
 	want := map[string][]string{
 		"": {"enroll-device", "get-ready", "sign-in", "sign-in-pos", "switch-person"},
 		"session": {
-			"assign-employee", "authorize-device", "close-employee-session", "close-employee-sessions", "create-branch", "create-employee", "create-role",
-			"deactivate-employee", "list-branches", "list-devices", "list-employee-sessions", "list-employees", "list-roles", "move-device",
-			"reactivate-employee", "reset-employee-password", "revoke-device", "unassign-employee", "update-branch", "update-employee", "update-role",
+			"assign-employee", "authorize-device", "close-employee-session", "close-employee-sessions", "create-branch", "create-brand",
+			"create-category", "create-employee", "create-product", "create-role", "create-variant", "deactivate-employee", "get-product",
+			"list-branches", "list-brands", "list-categories", "list-devices", "list-employee-sessions", "list-employees", "list-products",
+			"list-roles", "list-tax-classes", "move-device", "reactivate-employee", "reset-employee-password", "revoke-device",
+			"unassign-employee", "update-branch", "update-brand", "update-category", "update-employee", "update-product", "update-role", "update-variant",
 		},
 		"pos":           {"move-own-device"},
 		"session o pos": {"change-password", "change-pin", "get-session", "sign-out"},
@@ -160,7 +162,7 @@ type operation struct {
 func contract(t *testing.T) []operation {
 	t.Helper()
 	res := httptest.NewRecorder()
-	New(nil, nil, webOrigin).ServeHTTP(res, httptest.NewRequest("GET", "/openapi.json", nil))
+	New(nil, nil, nil, webOrigin).ServeHTTP(res, httptest.NewRequest("GET", "/openapi.json", nil))
 	var spec struct {
 		Paths map[string]map[string]operation
 	}

@@ -19,6 +19,7 @@ func TestLine(t *testing.T) {
 		{"", "", false},
 		{" \t\n ", "", false},
 		{"Ma\x00ría", "Ma\x00ría", false},
+		{"Mar\xffa", "Mar\xffa", false},
 	} {
 		if got, ok := Line(tt.in, 10); got != tt.want || ok != tt.ok {
 			t.Errorf("Line(%q) = %q, %v; se esperaba %q, %v", tt.in, got, ok, tt.want, tt.ok)

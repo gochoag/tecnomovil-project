@@ -46,6 +46,7 @@ Solo lista lo que ya existe. Quien crea una pieza compartida agrega su línea en
 | Registrar una ruta y su contrato OpenAPI (Go) | `httpapi.New`, con Huma |
 | Probar contra PostgreSQL sin dejar datos (Go) | `dbtest.Begin`, como en `backend/internal/modules/branches/service_test.go` |
 | Caso de uso que coordina módulos en una transacción y su auditoría (Go) | `backend/internal/workflows/access`, con su `change` |
+| Cambio de otro módulo que pide un permiso y no es de ninguna sucursal, con su auditoría (Go) | `access.Service.Change`, como en `backend/internal/workflows/products` |
 | Comprobar permiso y sucursal (Go) | `authorize` de `backend/internal/workflows/access/authorize.go`. Un permiso nuevo: su fila en la migración del módulo y su constante ahí |
 | Anotar un cambio o un rechazo en la auditoría (Go) | `audit.Service.Record` |
 | Ruta que exige sesión, de la web, del POS o de los dos (Go) | `sessionGroup` y `sessionFrom` de `backend/internal/transport/httpapi/session.go`, y su fila en `TestRoutesByRole` |
@@ -53,7 +54,8 @@ Solo lista lo que ya existe. Quien crea una pieza compartida agrega su línea en
 | Cambiar algo de una persona (Go) | `changeEmployee` de `backend/internal/workflows/access/employees.go`: comprueba el permiso y retiene las filas en orden |
 | Limpiar y validar un nombre corto (Go) | `text.Line` |
 | Convertir un error de negocio en respuesta (Go) | una línea en `translations` de `backend/internal/transport/httpapi/errors.go`; el handler devuelve el error tal cual |
-| Probar concurrencia contra PostgreSQL (Go) | `dbtest.Pool`, borrando lo creado. Dos casos de uso que se esperan, con `race` de `backend/internal/workflows/access/race_test.go` |
+| Probar concurrencia contra PostgreSQL (Go) | `dbtest.Pool`, borrando lo creado. Dos casos de uso que se esperan, con `dbtest.Race` |
+| Probar un caso de uso: que todo va en su transacción, su historial y que un fallo tardío lo revierte (Go) | `dbtest.AsPool`, `dbtest.History` y `dbtest.FailingAudit`, como en `backend/internal/workflows/products/products_test.go` |
 | Clave o PIN de una persona de prueba (Go) | `dbtest.SecretHash` |
 | Puestos iniciales en una prueba, aunque la base de desarrollo los haya cambiado (Go) | `dbtest.InitialRoles` |
 | Comprobar que la base rechaza algo (Go) | un caso más en `backend/schema/schema_test.go` |

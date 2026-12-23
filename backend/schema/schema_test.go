@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"regexp"
 	"testing"
 
 	"github.com/google/uuid"
@@ -47,7 +48,8 @@ const (
 	newSale       = "INSERT INTO sales (branch_id, cash_shift_id, device_id, sold_by_id, net_minor, tax_minor, total_minor, occurred_at) VALUES ($1, $2, $3, $4, $5, $6, $7, now())"
 	newShift      = "INSERT INTO cash_shifts (branch_id, cash_register_id, business_date, opening_minor, opened_by_id, opened_at) VALUES ($1, $2, '2026-12-22', 2000, $3, now())"
 	newOp         = "INSERT INTO operations (operation_id, kind, branch_id, device_id, employee_id, fingerprint, occurred_at) VALUES ($1, 'sale.confirm', $2, $3, $4, sha256('x'), now())"
-	newVariant    = "INSERT INTO product_variants (product_id, sku, name, condition, tracking, warranty_days) VALUES ($1, $2, 'Prueba', $3, $4, $5)"
+	newProduct    = "INSERT INTO products (category_id, tax_class_id, name, brand_id) SELECT c.id, t.id, $1, (SELECT id FROM brands WHERE name = $2) FROM categories c, tax_classes t WHERE c.name = 'Esquema' AND t.code = 'standard'"
+	newVariant    = "INSERT INTO product_variants (product_id, sku, name, condition, tracking, warranty_days) VALUES ($1, $2, $2, $3, $4, $5)"
 	newUnit       = "INSERT INTO inventory_units (product_variant_id, location_id) VALUES ($1, $2)"
 	newMove       = "INSERT INTO inventory_movements (operation_record_id, location_id, product_variant_id, inventory_unit_id, kind, quantity, occurred_at) VALUES ($1, $2, $3, $4, $5, $6, now())"
 	newReasoned   = "INSERT INTO cash_movements (cash_shift_id, operation_record_id, kind, amount_minor, cash_movement_reason_id, occurred_at) VALUES ($1, $2, $3, $4, $5, now())"
@@ -216,11 +218,19 @@ func TestRejects(t *testing.T) {
 		// Catálogo
 		{"SKU repetido", "product_variants_sku_key", []stmt{q(newVariant, s.product, "ESQUEMA-MICA", "new", "quantity", 0)}},
 		{"código de barras repetido", "product_variants_barcode_key", []stmt{
-			q("UPDATE product_variants SET barcode = '7860000000001' WHERE id = $1", s.mica),
-			q("UPDATE product_variants SET barcode = '7860000000001' WHERE id = $1", s.phone),
+			q("UPDATE product_variants SET barcode = 'ESQUEMA-00001' WHERE id = $1", s.mica),
+			q("UPDATE product_variants SET barcode = 'ESQUEMA-00001' WHERE id = $1", s.phone),
 		}},
+		{"producto repetido de la misma marca", "products_name_uidx", []stmt{
+			q("INSERT INTO brands (name) VALUES ('Esquema')"),
+			q(newProduct, "Galaxy A15", "Esquema"),
+			q(newProduct, "GALAXY a15", "Esquema"),
+		}},
+		{"producto repetido sin marca", "products_name_uidx", []stmt{q(newProduct, "PRUEBA", nil)}},
+		{"presentación repetida en un producto", "product_variants_name_uidx", []stmt{q("UPDATE product_variants SET name = 'esquema-a' WHERE id = $1", s.otherPhone)}},
 		{"open box con garantía", "product_variants_open_box_check", []stmt{q(newVariant, s.product, "ESQUEMA-OB", "open_box", "unit", 90)}},
 		{"open box sin IMEI", "product_variants_open_box_check", []stmt{q(newVariant, s.product, "ESQUEMA-OB", "open_box", "quantity", 0)}},
+		{"open box sin existencias", "product_variants_open_box_check", []stmt{q(newVariant, s.product, "ESQUEMA-OB", "open_box", "none", 0)}},
 		{"oferta sin fecha de fin", "variant_prices_validity_check", []stmt{q(newPrice, s.mica, nil, "offer", nil, s.ana)}},
 		{"oferta que termina antes de empezar", "variant_prices_validity_check", []stmt{q(newPrice, s.mica, nil, "offer", "2026-11-30", s.ana)}},
 		{"dos precios generales desde la misma fecha", "variant_prices_start_key", []stmt{q(newPrice, s.mica, nil, "regular", nil, s.ana)}},
@@ -293,6 +303,10 @@ func TestRejects(t *testing.T) {
 		{"accesorio vendido con IMEI", "sale_lines_imei_check", []stmt{q(newLine, s.pendingSale, 2, s.mica, "quantity", nil, spareIMEI, nil, 0.15, 1, 500, 435, 65, 500)}},
 		{"dos celulares con un solo IMEI", "sale_lines_quantity_check", []stmt{q(newLine, s.pendingSale, 2, s.phone, "unit", nil, spareIMEI, nil, 0.15, 2, 500, 870, 130, 1000)}},
 		{"celular vendido como accesorio", "sale_lines_product_variant_id_tracking_fkey", []stmt{q(newLine, s.pendingSale, 2, s.phone, "quantity", nil, nil, nil, 0.15, 1, 500, 435, 65, 500)}},
+		{"cambiar cómo se cuenta una recarga ya vendida", "sale_lines_product_variant_id_tracking_fkey", []stmt{
+			q(newLine, s.pendingSale, 2, s.topUp, "none", nil, nil, nil, 0.15, 1, 500, 435, 65, 500),
+			q("UPDATE product_variants SET tracking = 'quantity' WHERE id = $1", s.topUp),
+		}},
 		{"equipo vendido como otro modelo", "sale_lines_inventory_unit_id_product_variant_id_fkey", []stmt{q(newLine, s.pendingSale, 2, s.otherPhone, "unit", s.spareUnit, spareIMEI, nil, 0.15, 1, 500, 435, 65, 500)}},
 		{"rebaja a mano", "sale_lines_no_discount_check", []stmt{q(newLine, s.pendingSale, 2, s.mica, "quantity", nil, nil, nil, 0.15, 1, 500, 391, 59, 450)}},
 		{"rebaja a mano por cantidad", "sale_lines_no_discount_check", []stmt{q(newLine, s.pendingSale, 2, s.mica, "quantity", nil, nil, nil, 0.15, 3, 500, 1217, 183, 1400)}},
@@ -391,6 +405,15 @@ func TestAccepts(t *testing.T) {
 		{"la misma persona con otro puesto en otra sucursal", []stmt{q(newJob, s.ana, s.norte, s.seller)}},
 		{"puesto creado por la tienda", []stmt{q("INSERT INTO roles (name) VALUES ('Esquema Bodeguero')")}},
 		{"equipo activo con la huella de su credencial", []stmt{q("UPDATE devices SET status = 'active', credential_hash = sha256('clave') WHERE id = $1", s.pc)}},
+		{"el mismo nombre de producto en otra marca", []stmt{
+			q("INSERT INTO brands (name) VALUES ('Esquema')"),
+			q(newProduct, "Prueba", "Esquema"),
+		}},
+		{"la misma presentación, nueva y open box", []stmt{q("INSERT INTO product_variants (product_id, sku, name, condition, tracking) VALUES ($1, 'ESQUEMA-OB', 'ESQUEMA-A', 'open_box', 'unit')", s.product)}},
+		{"la misma presentación en otro producto", []stmt{
+			q(newProduct, "Otra prueba", nil),
+			q("INSERT INTO product_variants (product_id, sku, name, tracking) SELECT id, 'ESQUEMA-C', 'ESQUEMA-A', 'unit' FROM products WHERE name = 'Otra prueba'"),
+		}},
 		{"open box sin garantía", []stmt{q(newVariant, s.product, "ESQUEMA-OB", "open_box", "unit", 0)}},
 		{"dos open box iguales con su propio precio", []stmt{
 			q(newVariant, s.product, "ESQUEMA-OB", "open_box", "unit", 0),
@@ -592,6 +615,55 @@ func TestRolesMigration(t *testing.T) {
 	var pgErr *pgconn.PgError
 	if err := run(t, tx, []stmt{q("INSERT INTO permissions VALUES ('esquema.valido')"), q("INSERT INTO permissions VALUES ('sin_modulo')")}); !errors.As(err, &pgErr) || pgErr.ConstraintName != "permissions_code_check" {
 		t.Errorf("permiso sin módulo: %v", err)
+	}
+}
+
+// Los permisos con los que nace cada puesto. Las demás pruebas los siembran con dbtest.InitialRoles, y en la base de
+// desarrollo alguien pudo cambiarlos: aquí se ejecuta lo que dicen las migraciones, sobre tablas temporales.
+func TestInitialPermissions(t *testing.T) {
+	files, err := filepath.Glob("../migrations/*.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tx := dbtest.Begin(t)
+	statements := []string{
+		"SET LOCAL search_path = pg_temp",
+		"CREATE TABLE roles (id bigint, code text)",
+		"CREATE TABLE role_permissions (role_id bigint, permission_code text)",
+		"INSERT INTO roles VALUES (1, 'cashier'), (2, 'seller')",
+	}
+	grants := regexp.MustCompile(`(?mi)^\s*(?:INSERT INTO|UPDATE|DELETE FROM)\s+"?role_permissions\b[^;]*;`)
+	for _, file := range files {
+		migration, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		statements = append(statements, grants.FindAllString(string(migration), -1)...)
+	}
+	for _, sql := range statements {
+		if _, err := tx.Exec(t.Context(), sql); err != nil {
+			t.Fatalf("%s: %v", sql, err)
+		}
+	}
+	const initial = "SELECT string_agg(r.code || '=' || p.permission_code, ' ' ORDER BY r.code, p.permission_code) FROM role_permissions p JOIN roles r ON r.id = p.role_id WHERE r.code IN ('cashier', 'seller')"
+	var got string
+	if err := tx.QueryRow(t.Context(), initial).Scan(&got); err != nil {
+		t.Fatal(err)
+	}
+	if want := "cashier=catalog.edit cashier=device.revoke"; got != want {
+		t.Errorf("permisos iniciales = %q, se esperaba %q", got, want)
+	}
+	// Lo que siembran las demás pruebas es lo mismo.
+	if _, err := tx.Exec(t.Context(), "DROP TABLE pg_temp.roles, pg_temp.role_permissions; SET LOCAL search_path = public"); err != nil {
+		t.Fatal(err)
+	}
+	dbtest.InitialRoles(t, tx)
+	var seeded string
+	if err := tx.QueryRow(t.Context(), initial).Scan(&seeded); err != nil {
+		t.Fatal(err)
+	}
+	if seeded != got {
+		t.Errorf("dbtest.InitialRoles = %q, las migraciones = %q", seeded, got)
 	}
 }
 

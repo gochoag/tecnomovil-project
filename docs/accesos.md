@@ -14,11 +14,13 @@ La dueña o el dueño puede todo en todas las sucursales. Las demás personas ti
 | Ver ventas y pedir una devolución | Sí | Su local | Su local | Sí |
 | Ver cuántas unidades hay en otro local | Sí | Sí | Sí | Sí |
 | Bloquear un equipo perdido | Sí | Su local | No | Sí |
+| Registrar y corregir productos, categorías y marcas | Sí | Sí, para todas las sucursales | No | Sí |
 | Aprobar devoluciones y ver costes | Sí | No | No | No |
 | Sucursales, personas, puestos, claves y autorizar equipos | Sí | No | No | No |
 
 - **Lo que no se puede cambiar** no aparece en la pantalla de permisos: nadie se da permisos a sí mismo ni ve los costes por un clic equivocado.
 - **Un permiso existe porque el programa lo comprueba.** Cada módulo agrega los suyos en su migración, junto con los puestos iniciales que lo tienen. La API solo puede leer esa lista.
+- **El catálogo es de todas las sucursales**: para corregirlo basta tener el permiso en una que esté activa. Verlo no pide permiso, solo haber ingresado en la web.
 - **Sin permiso** responde `403`. Lo que está **fuera de su sucursal** se oculta, como si no existiera.
 - **Un puesto que tiene una persona activa no se desactiva**: primero se le da otro. Quien está de baja no cuenta; si vuelve y su puesto está desactivado, no tiene permisos hasta recibir otro.
 - **La dueña o el dueño no recibe puestos.** Los de una sucursal desactivada sí se pueden dar, para preparar al personal antes de abrirla.
@@ -30,6 +32,7 @@ La dueña o el dueño puede todo en todas las sucursales. Las demás personas ti
 | Ana bloquea un equipo de Centro | Para ella no existe |
 | Luis, empleado de Norte, ve que en Centro quedan dos iPhone | Permitido. No ve las ventas ni la caja de Centro |
 | Luis cierra la caja de Norte | Sin permiso |
+| Ana, cajera de Norte, corrige el nombre de un celular | Permitido. Cambia en todas las sucursales |
 | Luis busca una venta que hizo Ana en Norte y pide la devolución | Permitido. La aprueba la dueña o el dueño |
 
 **Personas.** Todo esto lo hace solo la dueña o el dueño, desde la web:
