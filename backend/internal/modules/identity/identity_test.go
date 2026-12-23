@@ -83,23 +83,28 @@ func (f fixture) isOpen(o OpenedSession) bool {
 	return err == nil
 }
 
-func TestNormalizeOwner(t *testing.T) {
+func TestNormalizeProfile(t *testing.T) {
 	tests := []struct {
 		name     string
-		in, want Owner
+		in, want Profile
 		err      error
 	}{
-		{"limpia espacios y mayúsculas", Owner{"  María   José ", " Maria.J ", " mj@tienda.ec "}, Owner{"María José", "maria.j", "mj@tienda.ec"}, nil},
-		{"el correo es opcional", Owner{"Ana", "ana", ""}, Owner{"Ana", "ana", ""}, nil},
-		{"nombre de 120 caracteres", Owner{strings.Repeat("ñ", 120), "ana", ""}, Owner{strings.Repeat("ñ", 120), "ana", ""}, nil},
-		{"nombre de 121 caracteres", Owner{strings.Repeat("ñ", 121), "ana", ""}, Owner{}, ErrInvalidName},
-		{"nombre en blanco", Owner{"   ", "ana", ""}, Owner{}, ErrInvalidName},
-		{"usuario de 2 caracteres", Owner{"Ana", "an", ""}, Owner{}, ErrInvalidUsername},
-		{"usuario de 41 caracteres", Owner{"Ana", strings.Repeat("a", 41), ""}, Owner{}, ErrInvalidUsername},
-		{"usuario con tilde", Owner{"Ana", "aná", ""}, Owner{}, ErrInvalidUsername},
-		{"usuario con espacio", Owner{"Ana", "ana maria", ""}, Owner{}, ErrInvalidUsername},
-		{"correo sin dominio", Owner{"Ana", "ana", "ana"}, Owner{}, ErrInvalidEmail},
-		{"correo con nombre", Owner{"Ana", "ana", "Ana <ana@tienda.ec>"}, Owner{}, ErrInvalidEmail},
+		{"limpia espacios y mayúsculas", Profile{"  María   José ", " Maria.J ", " mj@tienda.ec "}, Profile{"María José", "maria.j", "mj@tienda.ec"}, nil},
+		{"el correo es opcional", Profile{"Ana", "ana", ""}, Profile{"Ana", "ana", ""}, nil},
+		{"nombre de 120 caracteres", Profile{strings.Repeat("ñ", 120), "ana", ""}, Profile{strings.Repeat("ñ", 120), "ana", ""}, nil},
+		{"nombre de 121 caracteres", Profile{strings.Repeat("ñ", 121), "ana", ""}, Profile{}, ErrInvalidName},
+		{"nombre con un carácter nulo", Profile{"A\x00na", "ana", ""}, Profile{}, ErrInvalidName},
+		{"nombre en blanco", Profile{"   ", "ana", ""}, Profile{}, ErrInvalidName},
+		{"usuario de 2 caracteres", Profile{"Ana", "an", ""}, Profile{}, ErrInvalidUsername},
+		{"usuario de 41 caracteres", Profile{"Ana", strings.Repeat("a", 41), ""}, Profile{}, ErrInvalidUsername},
+		{"usuario con tilde", Profile{"Ana", "aná", ""}, Profile{}, ErrInvalidUsername},
+		{"usuario con espacio", Profile{"Ana", "ana maria", ""}, Profile{}, ErrInvalidUsername},
+		{"correo sin dominio", Profile{"Ana", "ana", "ana"}, Profile{}, ErrInvalidEmail},
+		{"correo de 254 caracteres", Profile{"Ana", "ana", strings.Repeat("a", 243) + "@tienda.com"}, Profile{"Ana", "ana", strings.Repeat("a", 243) + "@tienda.com"}, nil},
+		{"correo de 255 caracteres", Profile{"Ana", "ana", strings.Repeat("a", 244) + "@tienda.com"}, Profile{}, ErrInvalidEmail},
+		{"correo con un carácter nulo", Profile{"Ana", "ana", "a\x00na@tienda.ec"}, Profile{}, ErrInvalidEmail},
+		{"correo con un salto de línea", Profile{"Ana", "ana", "ana@tienda.ec\nBcc: otro@tienda.ec"}, Profile{}, ErrInvalidEmail},
+		{"correo con nombre", Profile{"Ana", "ana", "Ana <ana@tienda.ec>"}, Profile{}, ErrInvalidEmail},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -586,7 +591,7 @@ func TestChangePIN(t *testing.T) {
 func TestCreateOwner(t *testing.T) {
 	f := setup(t)
 	hash := Hash(dbtest.SecretHash("la-clave-de-rosa"))
-	if _, err := f.CreateOwner(t.Context(), Owner{"Rosa", "Prueba.Rosa", "Rosa.Prueba@tienda.ec"}, hash); err != nil {
+	if _, err := f.CreateOwner(t.Context(), Profile{"Rosa", "Prueba.Rosa", "Rosa.Prueba@tienda.ec"}, hash); err != nil {
 		t.Fatal(err)
 	}
 	attempt, err := f.CheckPassword(t.Context(), "prueba.rosa", "la-clave-de-rosa")
@@ -603,13 +608,13 @@ func TestCreateOwner(t *testing.T) {
 
 	for _, tt := range []struct {
 		name  string
-		owner Owner
+		owner Profile
 		want  error
 	}{
-		{"usuario repetido", Owner{"Otra", "prueba.ROSA", ""}, ErrUsernameTaken},
-		{"correo repetido con otras mayúsculas", Owner{"Otra", "prueba.otra", "rosa.prueba@TIENDA.ec"}, ErrEmailTaken},
-		{"datos no válidos", Owner{"Otra", "x", ""}, ErrInvalidUsername},
-		{"dos personas sin correo", Owner{"Otra", "prueba.otra", ""}, nil},
+		{"usuario repetido", Profile{"Otra", "prueba.ROSA", ""}, ErrUsernameTaken},
+		{"correo repetido con otras mayúsculas", Profile{"Otra", "prueba.otra", "rosa.prueba@TIENDA.ec"}, ErrEmailTaken},
+		{"datos no válidos", Profile{"Otra", "x", ""}, ErrInvalidUsername},
+		{"dos personas sin correo", Profile{"Otra", "prueba.otra", ""}, nil},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			sp, err := f.tx.Begin(t.Context())

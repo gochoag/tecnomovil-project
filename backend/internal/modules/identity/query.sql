@@ -1,7 +1,32 @@
--- name: InsertOwner :one
-INSERT INTO employees (full_name, username, email, password_hash, is_owner)
-VALUES ($1, $2, $3, $4, true)
-RETURNING id, public_id;
+-- Sin horas, la clave es definitiva.
+-- name: InsertEmployee :one
+INSERT INTO employees (full_name, username, email, password_hash, is_owner, temporary_password_expires_at)
+VALUES (sqlc.arg(full_name), sqlc.arg(username), sqlc.narg(email), sqlc.arg(password_hash), sqlc.arg(is_owner),
+  now() + make_interval(hours => sqlc.narg(valid_hours)::integer))
+RETURNING public_id;
+
+-- name: ListEmployees :many
+SELECT id, public_id, full_name, username, email, is_owner, is_active
+FROM employees
+ORDER BY full_name, id;
+
+-- name: FindEmployeeID :one
+SELECT id FROM employees WHERE public_id = $1;
+
+-- En orden de ID: dos personas que se cambian una a la otra esperan, no se traban. NO KEY, como los equipos.
+-- name: LockEmployees :many
+SELECT id, public_id, full_name, username, email, is_owner, is_active
+FROM employees
+WHERE id = sqlc.arg(actor_id) OR public_id = sqlc.arg(public_id)
+ORDER BY id
+FOR NO KEY UPDATE;
+
+-- name: UpdateProfile :exec
+UPDATE employees SET full_name = sqlc.arg(full_name), username = sqlc.arg(username), email = sqlc.narg(email)
+WHERE id = sqlc.arg(id);
+
+-- name: SetEmployeeActive :exec
+UPDATE employees SET is_active = $2 WHERE id = $1;
 
 -- El intento se cuenta antes de comprobar la clave: una ráfaga simultánea no prueba más de las permitidas.
 -- name: ReservePasswordAttempt :one
@@ -81,6 +106,16 @@ RETURNING public_id, expires_at;
 UPDATE sessions SET revoked_at = now()
 WHERE id = $1 AND revoked_at IS NULL;
 
+-- name: ListSessions :many
+SELECT public_id, device_id, created_at, expires_at
+FROM sessions
+WHERE employee_id = $1 AND revoked_at IS NULL AND expires_at > now()
+ORDER BY id DESC;
+
+-- name: RevokeEmployeeSession :execrows
+UPDATE sessions SET revoked_at = now()
+WHERE public_id = $1 AND employee_id = $2 AND revoked_at IS NULL AND expires_at > now();
+
 -- name: RevokeSessionsExcept :exec
 UPDATE sessions SET revoked_at = now()
 WHERE employee_id = sqlc.arg(employee_id) AND id <> sqlc.arg(kept_id) AND revoked_at IS NULL;
@@ -101,3 +136,55 @@ WHERE eb.employee_id = $1;
 
 -- name: ListPermissions :many
 SELECT code FROM permissions ORDER BY code;
+
+-- name: ListJobs :many
+SELECT eb.employee_id, eb.branch_id, r.public_id AS role_public_id
+FROM employee_branches eb
+JOIN roles r ON r.id = eb.role_id
+ORDER BY eb.employee_id, eb.branch_id;
+
+-- name: SaveJob :exec
+INSERT INTO employee_branches (employee_id, branch_id, role_id) VALUES ($1, $2, $3)
+ON CONFLICT (employee_id, branch_id) DO UPDATE SET role_id = excluded.role_id;
+
+-- name: DeleteJob :execrows
+DELETE FROM employee_branches WHERE employee_id = $1 AND branch_id = $2;
+
+-- Sin identificador, todos. Los permisos de uno desactivado se ven, para poder reactivarlo.
+-- name: ListRoles :many
+SELECT r.public_id, r.name, r.is_active,
+  ARRAY(SELECT rp.permission_code FROM role_permissions rp WHERE rp.role_id = r.id ORDER BY 1)::text[] AS permissions
+FROM roles r
+WHERE r.public_id = coalesce(sqlc.narg(public_id), r.public_id)
+ORDER BY r.name, r.id;
+
+-- name: InsertRole :one
+INSERT INTO roles (name) VALUES ($1)
+RETURNING id, public_id;
+
+-- name: LockRole :one
+SELECT id, is_active FROM roles WHERE public_id = $1 FOR NO KEY UPDATE;
+
+-- Quien lo desactiva a la vez espera y ve a la persona que lo está recibiendo.
+-- name: LockRoleToAssign :one
+SELECT id, is_active FROM roles WHERE public_id = $1 FOR SHARE;
+
+-- name: IsRoleInUse :one
+SELECT EXISTS (
+  SELECT FROM employee_branches eb JOIN employees e ON e.id = eb.employee_id
+  WHERE eb.role_id = $1 AND e.is_active
+);
+
+-- name: UpdateRole :exec
+UPDATE roles
+SET name = coalesce(sqlc.narg(name), name), is_active = coalesce(sqlc.narg(is_active), is_active)
+WHERE id = sqlc.arg(id);
+
+-- name: RemovePermissionsExcept :exec
+DELETE FROM role_permissions
+WHERE role_id = sqlc.arg(role_id) AND permission_code <> ALL (sqlc.arg(kept)::text[]);
+
+-- name: AddPermissions :exec
+INSERT INTO role_permissions (role_id, permission_code)
+SELECT sqlc.arg(role_id), unnest(sqlc.arg(codes)::text[])
+ON CONFLICT DO NOTHING;

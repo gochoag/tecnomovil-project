@@ -1,5 +1,5 @@
-// Package access coordina el ingreso, las credenciales, las sucursales y los equipos: cada cambio y su auditoría
-// van en una sola transacción.
+// Package access coordina el ingreso, las credenciales, las personas, los puestos, las sucursales y los equipos: cada
+// cambio y su auditoría van en una sola transacción.
 package access
 
 import (
@@ -166,7 +166,7 @@ func (s *Service) changeCredential(ctx context.Context, session identity.Session
 }
 
 // CreateOwner registra a una dueña o un dueño desde el servidor.
-func (s *Service) CreateOwner(ctx context.Context, owner identity.Owner, password string) error {
+func (s *Service) CreateOwner(ctx context.Context, owner identity.Profile, password string) error {
 	hash, err := identity.HashPassword(ctx, password)
 	if err != nil {
 		return err

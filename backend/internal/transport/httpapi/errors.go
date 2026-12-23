@@ -32,6 +32,7 @@ var translations = []struct {
 	{errCrossOrigin, http.StatusForbidden, "cross_origin_forbidden"},
 	{access.ErrInvalidCredentials, http.StatusUnauthorized, "invalid_credentials"},
 	{access.ErrSamePassword, http.StatusUnprocessableEntity, "same_password"},
+	{access.ErrOwnAccount, http.StatusConflict, "own_account"},
 	{access.ErrForbidden, http.StatusForbidden, "forbidden"},
 	// Iguales a propósito: lo que está fuera de su alcance no se distingue de lo que no existe.
 	{access.ErrOutOfReach, http.StatusNotFound, "not_found"},
@@ -48,6 +49,19 @@ var translations = []struct {
 	{identity.ErrPasswordRequired, http.StatusForbidden, "password_sign_in_required"},
 	{identity.ErrWeakPassword, http.StatusUnprocessableEntity, "weak_password"},
 	{identity.ErrWeakPIN, http.StatusUnprocessableEntity, "weak_pin"},
+	{identity.ErrNotFound, http.StatusNotFound, "not_found"},
+	{identity.ErrInvalidName, http.StatusUnprocessableEntity, "invalid_name"},
+	{identity.ErrInvalidUsername, http.StatusUnprocessableEntity, "invalid_username"},
+	{identity.ErrInvalidEmail, http.StatusUnprocessableEntity, "invalid_email"},
+	{identity.ErrUsernameTaken, http.StatusConflict, "username_taken"},
+	{identity.ErrEmailTaken, http.StatusConflict, "email_taken"},
+	{identity.ErrEmployeeStatus, http.StatusConflict, "employee_status_conflict"},
+	{identity.ErrOwnerJob, http.StatusConflict, "owner_without_role"},
+	{identity.ErrInvalidRoleName, http.StatusUnprocessableEntity, "invalid_name"},
+	{identity.ErrRoleNameTaken, http.StatusConflict, "role_name_taken"},
+	{identity.ErrRoleInUse, http.StatusConflict, "role_in_use"},
+	{identity.ErrRoleInactive, http.StatusConflict, "role_inactive"},
+	{identity.ErrUnknownPermission, http.StatusUnprocessableEntity, "unknown_permission"},
 }
 
 // apiError es el cuerpo de toda respuesta de error.

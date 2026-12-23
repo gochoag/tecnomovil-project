@@ -122,3 +122,45 @@ func (s *Service) CloseSession(ctx context.Context, id int64) error {
 func (s *Service) CloseDeviceSessions(ctx context.Context, deviceID int64) error {
 	return s.queries.RevokeDeviceSessions(ctx, store.RevokeDeviceSessionsParams{DeviceID: deviceID})
 }
+
+// ActiveSession es una sesión abierta de una persona, sin su token.
+type ActiveSession struct {
+	PublicID  uuid.UUID
+	DeviceID  int64 // 0 en la web
+	CreatedAt time.Time
+	ExpiresAt time.Time
+}
+
+// ActiveSessions devuelve las sesiones abiertas de una persona, de la más nueva a la más antigua.
+func (s *Service) ActiveSessions(ctx context.Context, employeeID uuid.UUID) ([]ActiveSession, error) {
+	id, err := s.queries.FindEmployeeID(ctx, employeeID)
+	if err != nil {
+		return nil, found(err)
+	}
+	rows, err := s.queries.ListSessions(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	sessions := make([]ActiveSession, len(rows))
+	for i, row := range rows {
+		sessions[i] = ActiveSession{PublicID: row.PublicID, CreatedAt: row.CreatedAt.Time, ExpiresAt: row.ExpiresAt.Time}
+		if row.DeviceID != nil {
+			sessions[i].DeviceID = *row.DeviceID
+		}
+	}
+	return sessions, nil
+}
+
+// CloseEmployeeSession cierra una sesión de una persona ya retenida con LockEmployee.
+func (s *Service) CloseEmployeeSession(ctx context.Context, e Employee, id uuid.UUID) error {
+	rows, err := s.queries.RevokeEmployeeSession(ctx, store.RevokeEmployeeSessionParams{PublicID: id, EmployeeID: e.EmployeeID})
+	if err == nil && rows == 0 {
+		return ErrNotFound
+	}
+	return err
+}
+
+// CloseEmployeeSessions cierra las sesiones de una persona ya retenida con LockEmployee, menos keptID.
+func (s *Service) CloseEmployeeSessions(ctx context.Context, e Employee, keptID int64) error {
+	return s.queries.RevokeSessionsExcept(ctx, store.RevokeSessionsExceptParams{EmployeeID: e.EmployeeID, KeptID: keptID})
+}

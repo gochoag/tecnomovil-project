@@ -20,6 +20,9 @@ La dueña o el dueño puede todo en todas las sucursales. Las demás personas ti
 - **Lo que no se puede cambiar** no aparece en la pantalla de permisos: nadie se da permisos a sí mismo ni ve los costes por un clic equivocado.
 - **Un permiso existe porque el programa lo comprueba.** Cada módulo agrega los suyos en su migración, junto con los puestos iniciales que lo tienen. La API solo puede leer esa lista.
 - **Sin permiso** responde `403`. Lo que está **fuera de su sucursal** se oculta, como si no existiera.
+- **Un puesto que tiene una persona activa no se desactiva**: primero se le da otro. Quien está de baja no cuenta; si vuelve y su puesto está desactivado, no tiene permisos hasta recibir otro.
+- **La dueña o el dueño no recibe puestos.** Los de una sucursal desactivada sí se pueden dar, para preparar al personal antes de abrirla.
+- **Un cambio de puesto o de permisos vale desde la siguiente petición**, sin volver a ingresar.
 
 | Ejemplo | Resultado |
 |---|---|
@@ -28,6 +31,12 @@ La dueña o el dueño puede todo en todas las sucursales. Las demás personas ti
 | Luis, empleado de Norte, ve que en Centro quedan dos iPhone | Permitido. No ve las ventas ni la caja de Centro |
 | Luis cierra la caja de Norte | Sin permiso |
 | Luis busca una venta que hizo Ana en Norte y pide la devolución | Permitido. La aprueba la dueña o el dueño |
+
+**Personas.** Todo esto lo hace solo la dueña o el dueño, desde la web:
+- **Registrar** a alguien le da una clave temporal. Nace sin puestos.
+- **Dar de baja** cierra sus sesiones y conserva sus puestos y su usuario. **Reactivar** le da una clave temporal nueva: la anterior pudo quedar anotada en algún lado.
+- **Nadie se da de baja a sí mismo**: lo hace otra dueña u otro dueño, y así siempre queda alguien al mando. Si dos se dan de baja a la vez, vale la primera y la otra se rechaza.
+- **A otra dueña u otro dueño se registra solo en el servidor** (§5). Desde la web no se registra ni se convierte a nadie: una sesión olvidada abierta no alcanza para eso.
 
 ## 2. Sesiones
 
@@ -44,7 +53,7 @@ La dueña o el dueño puede todo en todas las sucursales. Las demás personas ti
 - **Huella en Android**: reemplaza al PIN. El celular guarda el PIN cifrado y la huella lo libera. La huella no sale del teléfono y el servidor no cambia.
 - **En la web** la sesión va en una cookie `HttpOnly`, `Secure` y `SameSite=Strict`. La web y la API deben compartir dominio, como `tienda.com` y `api.tienda.com`. Un cambio pedido desde otro sitio se rechaza.
 - **En el POS** va en la cabecera `Authorization`. Administrar desde ahí se rechaza: si la dueña deja su sesión abierta en la caja, bastaría un PIN de 4 números para autorizar un equipo.
-- **Todas se guardan en el servidor** y se pueden cerrar desde ahí. La base guarda la huella del token, nunca el token.
+- **Todas se guardan en el servidor.** La dueña o el dueño ve las abiertas de cualquier persona y las cierra, una o todas. Al cerrar todas las suyas, sigue abierta la que está usando. La base guarda la huella del token, nunca el token.
 
 ## 3. Claves
 
@@ -52,7 +61,7 @@ La dueña o el dueño puede todo en todas las sucursales. Las demás personas ti
 - **Cinco fallos seguidos** bloquean la clave 15 minutos. El PIN tiene su propio contador: quien prueba claves desde la web no bloquea a nadie en la caja. Una sesión ya abierta sigue sirviendo.
 - **Ingresar con datos incorrectos, un usuario que no existe o una cuenta bloqueada responde lo mismo.** Un PIN incorrecto y uno bloqueado, también. La pantalla debe avisar siempre de la espera de 15 minutos.
 - **Clave olvidada**, por dos vías: la dueña o el dueño da una clave temporal, o la persona pide un enlace a su correo.
-- **Clave temporal**: vence en 24 horas, cierra las sesiones abiertas y obliga a poner una propia antes de hacer otra cosa.
+- **Clave temporal**: vence en 24 horas, cierra las sesiones abiertas y obliga a poner una propia antes de hacer otra cosa. Se muestra una sola vez. Nadie se da una a sí mismo: la propia se cambia escribiendo la actual.
 - **Cambiar la clave** cierra las demás sesiones de esa persona. Cambiar el PIN también pide la clave.
 
 ## 4. Equipos
@@ -75,7 +84,7 @@ En desarrollo, `task admin -- create-jefa`. En el VPS, dentro del contenedor `ap
 
 ## 6. Auditoría
 
-Ingresar, cambiar de persona, cerrar sesión, cambiar clave o PIN, los cambios de sucursales y equipos y los comandos del servidor quedan en `audit_log`, en la misma transacción que el cambio. También los rechazos por falta de permiso, aunque solo se quisiera ver una lista, y por clave o PIN incorrectos de una persona activa. Los intentos contra un usuario bloqueado o que no existe no se anotan: desde fuera se podría llenar el historial.
+Ingresar, cambiar de persona, cerrar sesión, cambiar clave o PIN, los cambios de sucursales, equipos, personas y puestos, cerrar las sesiones de otro y los comandos del servidor quedan en `audit_log`, en la misma transacción que el cambio. También los rechazos por falta de permiso, aunque solo se quisiera ver una lista, y por clave o PIN incorrectos de una persona activa. Los intentos contra un usuario bloqueado o que no existe no se anotan: desde fuera se podría llenar el historial.
 
 ## 7. Estado
 
@@ -83,7 +92,7 @@ Ingresar, cambiar de persona, cerrar sesión, cambiar clave o PIN, los cambios d
 |---|---|---|
 | 1 | Ingreso en la web, clave, PIN, bloqueo y comandos del servidor | Programada |
 | 2 | Sucursales, equipos, ingreso en el POS y cambio de persona con PIN. Sin pantallas | Programada |
-| 3 | Personas, puestos, permisos y cierre de sesiones de otros | Pendiente |
+| 3 | Personas, puestos, permisos y cierre de sesiones de otros. Sin pantallas | Programada |
 | 4 | Enlace al correo. Falta elegir el servicio de envío | Pendiente |
 
 **Sin resolver**

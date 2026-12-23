@@ -16,7 +16,7 @@
 | PostgreSQL 17, Ent, Atlas, sqlc, pgx, tres ramas de migración, UUID, comprobaciones de texto, FK compuestas, estados y catálogos | Roles reales, migraciones compatibles y clientes anteriores. B03–B08. |
 | Esquema completo del [modelo de datos](modelo-datos.md) con su migración, prueba automática de cada regla que protege la base y comparación de `backend/schema` con `backend/migrations` en `task check:backend` | Actualización con datos, ramas simultáneas, permisos de cada rol e índices con planes reales. B03–B08 y E06. |
 | Venta mixta, rollback, competencia por la última unidad, reenvío, cupo, devolución total en efectivo y conflicto de secuencia | Casos de uso completos vía HTTP, caja real, IMEI y fallos externos. C y D. |
-| [Accesos](accesos.md), entregas 1 y 2, contra PostgreSQL real: cada puesto contra cada ruta, bloqueo de clave y PIN, sesiones y equipos, con concurrencia y fallo tardío | Personas y permisos, segundo paso de verificación, límites por red y equipos reales. A01, A05, E01–E03 y E05. |
+| [Accesos](accesos.md), entregas 1 a 3, contra PostgreSQL real: cada puesto contra cada ruta, bloqueo de clave y PIN, sesiones, equipos, personas, puestos y permisos, con concurrencia y fallo tardío | Enlace al correo, segundo paso de verificación, límites por red y equipos reales. A01, A05, E01–E03 y E05. |
 | Ejemplos de Go, pruebas de dominio y adaptadores simulados | Paquetes reales, permisos, proveedores, herramientas y CI. B, C y E. |
 | Linux en Docker con libvips, WebP, PDF, Excel y XML sintético | Calidad, aislamiento, periféricos, proveedor y XSD oficiales. F. |
 | Guías de infraestructura y administración revisadas, sin acceso al VPS en vivo | Recursos efectivos, publicación, copias y recuperación. G y H. |

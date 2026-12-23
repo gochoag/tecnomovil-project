@@ -449,6 +449,8 @@ Una tabla no puede comprobar lo que depende de varias filas o de quién lo pide.
 - el turno está abierto, y el equipo vendido está en ese local;
 - el precio es el vigente cuando ocurrió la venta;
 - quien aprueba una devolución es la dueña o el dueño, y quien cierra la caja es cajero;
+- siempre queda una dueña o un dueño activo, porque nadie se da de baja a sí mismo;
+- un puesto que tiene una persona activa no se desactiva;
 - un producto que exige cliente no se vende como consumidor final;
 - lo reembolsado más lo cambiado no supera lo devuelto;
 - cada devolución o reembolso actualiza, con la fila bloqueada, `sale_lines.returned_quantity` o `payments.refunded_minor`, que son lo que la base limita;

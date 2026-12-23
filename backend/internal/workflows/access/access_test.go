@@ -37,6 +37,7 @@ type fixture struct {
 func setup(t *testing.T) fixture {
 	t.Helper()
 	tx := dbtest.Begin(t)
+	dbtest.InitialRoles(t, tx)
 	f := fixture{Service: New(nil).Bind(poolTx{tx, t, new(bool)}), t: t, tx: tx, ctx: correlation.Start(t.Context())}
 	if err := tx.QueryRow(t.Context(), "INSERT INTO employees (full_name, username, password_hash) VALUES ('Ana', $1, $2) RETURNING id, public_id",
 		anaUser, dbtest.SecretHash(anaPassword)).Scan(&f.ana, &f.anaRef); err != nil {
@@ -332,7 +333,7 @@ func TestBranches(t *testing.T) {
 
 func TestServerCommands(t *testing.T) {
 	f := setup(t)
-	rosa := identity.Owner{FullName: "Rosa", Username: "acceso.rosa", Email: "acceso.rosa@tienda.example"}
+	rosa := identity.Profile{FullName: "Rosa", Username: "acceso.rosa", Email: "acceso.rosa@tienda.example"}
 	if err := f.CreateOwner(f.ctx, rosa, "corta"); !errors.Is(err, identity.ErrWeakPassword) {
 		t.Errorf("clave corta: %v", err)
 	}
@@ -390,7 +391,10 @@ func (tx failingTx) Exec(ctx context.Context, sql string, args ...any) (pgconn.C
 func TestLateFailureRollsBack(t *testing.T) {
 	const state = `
 		SELECT concat_ws(' | ',
-			(SELECT string_agg(concat_ws(',', username, password_hash, pin_hash, temporary_password_expires_at), ' ' ORDER BY id) FROM employees WHERE username LIKE 'acceso.%'),
+			(SELECT string_agg(concat_ws(',', full_name, username, email, is_active, password_hash, pin_hash, temporary_password_expires_at), ' ' ORDER BY id) FROM employees),
+			(SELECT string_agg(eb::text, ' ' ORDER BY employee_id, branch_id) FROM employee_branches eb),
+			(SELECT string_agg(r::text, ' ' ORDER BY id) FROM roles r),
+			(SELECT string_agg(rp::text, ' ' ORDER BY role_id, permission_code) FROM role_permissions rp),
 			(SELECT string_agg(concat_ws(',', s.id, s.token_hash, s.revoked_at), ' ' ORDER BY s.id) FROM sessions s JOIN employees e ON e.id = s.employee_id WHERE e.username LIKE 'acceso.%'),
 			(SELECT string_agg(concat_ws(',', name, is_active), ' ' ORDER BY id) FROM branches WHERE name LIKE 'Acceso %'),
 			(SELECT string_agg(concat_ws(',', d.code, d.status, d.branch_id, d.last_seen_at), ' ' ORDER BY d.id) FROM devices d JOIN branches b ON b.id = d.branch_id WHERE b.name LIKE 'Acceso %'),
@@ -405,7 +409,10 @@ func TestLateFailureRollsBack(t *testing.T) {
 	if err := s.ChangePIN(f.ctx, own, anaPassword, pin); err != nil {
 		t.Fatal(err)
 	}
-	name := "Acceso Nueva"
+	name, off := "Acceso Nueva", false
+	luis, sofia, cashier := s.web("luis").EmployeePublicID, s.web("sofia").EmployeePublicID, s.role("cashier")
+	s.exec("UPDATE employees SET is_active = false WHERE username = 'acceso.sofia'")
+	unused := s.newRole("Acceso Técnico")
 	broken := New(nil).Bind(failingTx{f.tx})
 	read := func() (s string) {
 		t.Helper()
@@ -429,7 +436,7 @@ func TestLateFailureRollsBack(t *testing.T) {
 		"cambiar clave":    func() error { return broken.ChangePassword(f.ctx, session, anaPassword, "otra-clave-larga") },
 		"cambiar PIN":      func() error { return broken.ChangePIN(f.ctx, session, anaPassword, "1470") },
 		"crear dueña": func() error {
-			return broken.CreateOwner(f.ctx, identity.Owner{FullName: "Elsa", Username: "acceso.elsa"}, "la-clave-de-elsa")
+			return broken.CreateOwner(f.ctx, identity.Profile{FullName: "Elsa", Username: "acceso.elsa"}, "la-clave-de-elsa")
 		},
 		"clave temporal": func() error { _, err := broken.ResetPassword(f.ctx, anaUser); return err },
 		"crear sucursal": func() error { _, err := broken.CreateBranch(f.ctx, rosa, name); return err },
@@ -437,8 +444,32 @@ func TestLateFailureRollsBack(t *testing.T) {
 			_, err := broken.UpdateBranch(f.ctx, rosa, s.branch("Centro"), branches.Change{Name: &name})
 			return err
 		},
-		"rechazo por permiso": func() error { _, err := broken.CreateBranch(f.ctx, session, name); return err },
-		"rechazo al listar":   func() error { _, err := broken.AllBranches(f.ctx, session); return err },
+		"registrar persona": func() error {
+			_, _, err := broken.CreateEmployee(f.ctx, rosa, identity.Profile{FullName: "Eva", Username: "acceso.eva"})
+			return err
+		},
+		"corregir persona": func() error {
+			return broken.UpdateEmployee(f.ctx, rosa, luis, identity.ProfileChange{FullName: &name})
+		},
+		"dar de baja":           func() error { return broken.DeactivateEmployee(f.ctx, rosa, luis) },
+		"reactivar":             func() error { _, err := broken.ReactivateEmployee(f.ctx, rosa, sofia); return err },
+		"clave temporal en web": func() error { _, err := broken.ResetEmployeePassword(f.ctx, rosa, luis); return err },
+		"dar puesto":            func() error { return broken.AssignEmployee(f.ctx, rosa, luis, s.branch("Centro"), cashier) },
+		"quitar puesto":         func() error { return broken.UnassignEmployee(f.ctx, rosa, luis, s.branch("Norte")) },
+		"cerrar una sesión":     func() error { return broken.CloseEmployeeSession(f.ctx, rosa, luis, own.PublicID) },
+		"cerrar las sesiones":   func() error { return broken.CloseEmployeeSessions(f.ctx, rosa, luis) },
+		"crear puesto":          func() error { _, err := broken.CreateRole(f.ctx, rosa, name, []string{revokeDevice}); return err },
+		"desactivar puesto": func() error {
+			_, err := broken.UpdateRole(f.ctx, rosa, unused, identity.RoleChange{IsActive: &off})
+			return err
+		},
+		"cambiar permisos": func() error {
+			_, err := broken.UpdateRole(f.ctx, rosa, cashier, identity.RoleChange{Permissions: []string{}})
+			return err
+		},
+		"rechazo con una persona": func() error { return broken.DeactivateEmployee(f.ctx, session, luis) },
+		"rechazo por permiso":     func() error { _, err := broken.CreateBranch(f.ctx, session, name); return err },
+		"rechazo al listar":       func() error { _, err := broken.AllBranches(f.ctx, session); return err },
 		"registrar equipo": func() error {
 			_, err := broken.EnrollDevice(f.ctx, "acceso.luis", anaPassword, "Celular", branches.Android)
 			return err

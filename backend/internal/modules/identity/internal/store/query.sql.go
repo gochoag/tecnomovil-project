@@ -49,6 +49,22 @@ func (q *Queries) AcceptPassword(ctx context.Context, arg AcceptPasswordParams) 
 	return result.RowsAffected(), nil
 }
 
+const addPermissions = `-- name: AddPermissions :exec
+INSERT INTO role_permissions (role_id, permission_code)
+SELECT $1, unnest($2::text[])
+ON CONFLICT DO NOTHING
+`
+
+type AddPermissionsParams struct {
+	RoleID int64
+	Codes  []string
+}
+
+func (q *Queries) AddPermissions(ctx context.Context, arg AddPermissionsParams) error {
+	_, err := q.db.Exec(ctx, addPermissions, arg.RoleID, arg.Codes)
+	return err
+}
+
 const changePIN = `-- name: ChangePIN :execrows
 UPDATE employees
 SET pin_hash = $1::text, pin_failed_attempts = 0, pin_locked_until = NULL, failed_attempts = 0, locked_until = NULL
@@ -87,6 +103,34 @@ func (q *Queries) ChangePassword(ctx context.Context, arg ChangePasswordParams) 
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const deleteJob = `-- name: DeleteJob :execrows
+DELETE FROM employee_branches WHERE employee_id = $1 AND branch_id = $2
+`
+
+type DeleteJobParams struct {
+	EmployeeID int64
+	BranchID   int64
+}
+
+func (q *Queries) DeleteJob(ctx context.Context, arg DeleteJobParams) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteJob, arg.EmployeeID, arg.BranchID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const findEmployeeID = `-- name: FindEmployeeID :one
+SELECT id FROM employees WHERE public_id = $1
+`
+
+func (q *Queries) FindEmployeeID(ctx context.Context, publicID uuid.UUID) (int64, error) {
+	row := q.db.QueryRow(ctx, findEmployeeID, publicID)
+	var id int64
+	err := row.Scan(&id)
+	return id, err
 }
 
 const findResumableSession = `-- name: FindResumableSession :one
@@ -168,32 +212,50 @@ func (q *Queries) FindSession(ctx context.Context, arg FindSessionParams) (FindS
 	return i, err
 }
 
-const insertOwner = `-- name: InsertOwner :one
-INSERT INTO employees (full_name, username, email, password_hash, is_owner)
-VALUES ($1, $2, $3, $4, true)
-RETURNING id, public_id
+const insertEmployee = `-- name: InsertEmployee :one
+INSERT INTO employees (full_name, username, email, password_hash, is_owner, temporary_password_expires_at)
+VALUES ($1, $2, $3, $4, $5,
+  now() + make_interval(hours => $6::integer))
+RETURNING public_id
 `
 
-type InsertOwnerParams struct {
+type InsertEmployeeParams struct {
 	FullName     string
 	Username     string
 	Email        *string
 	PasswordHash string
+	IsOwner      bool
+	ValidHours   *int32
 }
 
-type InsertOwnerRow struct {
-	ID       int64
-	PublicID uuid.UUID
-}
-
-func (q *Queries) InsertOwner(ctx context.Context, arg InsertOwnerParams) (InsertOwnerRow, error) {
-	row := q.db.QueryRow(ctx, insertOwner,
+// Sin horas, la clave es definitiva.
+func (q *Queries) InsertEmployee(ctx context.Context, arg InsertEmployeeParams) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, insertEmployee,
 		arg.FullName,
 		arg.Username,
 		arg.Email,
 		arg.PasswordHash,
+		arg.IsOwner,
+		arg.ValidHours,
 	)
-	var i InsertOwnerRow
+	var public_id uuid.UUID
+	err := row.Scan(&public_id)
+	return public_id, err
+}
+
+const insertRole = `-- name: InsertRole :one
+INSERT INTO roles (name) VALUES ($1)
+RETURNING id, public_id
+`
+
+type InsertRoleRow struct {
+	ID       int64
+	PublicID uuid.UUID
+}
+
+func (q *Queries) InsertRole(ctx context.Context, name string) (InsertRoleRow, error) {
+	row := q.db.QueryRow(ctx, insertRole, name)
+	var i InsertRoleRow
 	err := row.Scan(&i.ID, &i.PublicID)
 	return i, err
 }
@@ -226,6 +288,20 @@ func (q *Queries) InsertSession(ctx context.Context, arg InsertSessionParams) (I
 	var i InsertSessionRow
 	err := row.Scan(&i.PublicID, &i.ExpiresAt)
 	return i, err
+}
+
+const isRoleInUse = `-- name: IsRoleInUse :one
+SELECT EXISTS (
+  SELECT FROM employee_branches eb JOIN employees e ON e.id = eb.employee_id
+  WHERE eb.role_id = $1 AND e.is_active
+)
+`
+
+func (q *Queries) IsRoleInUse(ctx context.Context, roleID int64) (bool, error) {
+	row := q.db.QueryRow(ctx, isRoleInUse, roleID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
 }
 
 const listAssignments = `-- name: ListAssignments :many
@@ -263,6 +339,83 @@ func (q *Queries) ListAssignments(ctx context.Context, employeeID int64) ([]List
 	return items, nil
 }
 
+const listEmployees = `-- name: ListEmployees :many
+SELECT id, public_id, full_name, username, email, is_owner, is_active
+FROM employees
+ORDER BY full_name, id
+`
+
+type ListEmployeesRow struct {
+	ID       int64
+	PublicID uuid.UUID
+	FullName string
+	Username string
+	Email    *string
+	IsOwner  bool
+	IsActive bool
+}
+
+func (q *Queries) ListEmployees(ctx context.Context) ([]ListEmployeesRow, error) {
+	rows, err := q.db.Query(ctx, listEmployees)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListEmployeesRow
+	for rows.Next() {
+		var i ListEmployeesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.PublicID,
+			&i.FullName,
+			&i.Username,
+			&i.Email,
+			&i.IsOwner,
+			&i.IsActive,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listJobs = `-- name: ListJobs :many
+SELECT eb.employee_id, eb.branch_id, r.public_id AS role_public_id
+FROM employee_branches eb
+JOIN roles r ON r.id = eb.role_id
+ORDER BY eb.employee_id, eb.branch_id
+`
+
+type ListJobsRow struct {
+	EmployeeID   int64
+	BranchID     int64
+	RolePublicID uuid.UUID
+}
+
+func (q *Queries) ListJobs(ctx context.Context) ([]ListJobsRow, error) {
+	rows, err := q.db.Query(ctx, listJobs)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListJobsRow
+	for rows.Next() {
+		var i ListJobsRow
+		if err := rows.Scan(&i.EmployeeID, &i.BranchID, &i.RolePublicID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listPermissions = `-- name: ListPermissions :many
 SELECT code FROM permissions ORDER BY code
 `
@@ -285,6 +438,186 @@ func (q *Queries) ListPermissions(ctx context.Context) ([]string, error) {
 		return nil, err
 	}
 	return items, nil
+}
+
+const listRoles = `-- name: ListRoles :many
+SELECT r.public_id, r.name, r.is_active,
+  ARRAY(SELECT rp.permission_code FROM role_permissions rp WHERE rp.role_id = r.id ORDER BY 1)::text[] AS permissions
+FROM roles r
+WHERE r.public_id = coalesce($1, r.public_id)
+ORDER BY r.name, r.id
+`
+
+type ListRolesRow struct {
+	PublicID    uuid.UUID
+	Name        string
+	IsActive    bool
+	Permissions []string
+}
+
+// Sin identificador, todos. Los permisos de uno desactivado se ven, para poder reactivarlo.
+func (q *Queries) ListRoles(ctx context.Context, publicID *uuid.UUID) ([]ListRolesRow, error) {
+	rows, err := q.db.Query(ctx, listRoles, publicID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListRolesRow
+	for rows.Next() {
+		var i ListRolesRow
+		if err := rows.Scan(
+			&i.PublicID,
+			&i.Name,
+			&i.IsActive,
+			&i.Permissions,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listSessions = `-- name: ListSessions :many
+SELECT public_id, device_id, created_at, expires_at
+FROM sessions
+WHERE employee_id = $1 AND revoked_at IS NULL AND expires_at > now()
+ORDER BY id DESC
+`
+
+type ListSessionsRow struct {
+	PublicID  uuid.UUID
+	DeviceID  *int64
+	CreatedAt pgtype.Timestamptz
+	ExpiresAt pgtype.Timestamptz
+}
+
+func (q *Queries) ListSessions(ctx context.Context, employeeID int64) ([]ListSessionsRow, error) {
+	rows, err := q.db.Query(ctx, listSessions, employeeID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListSessionsRow
+	for rows.Next() {
+		var i ListSessionsRow
+		if err := rows.Scan(
+			&i.PublicID,
+			&i.DeviceID,
+			&i.CreatedAt,
+			&i.ExpiresAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const lockEmployees = `-- name: LockEmployees :many
+SELECT id, public_id, full_name, username, email, is_owner, is_active
+FROM employees
+WHERE id = $1 OR public_id = $2
+ORDER BY id
+FOR NO KEY UPDATE
+`
+
+type LockEmployeesParams struct {
+	ActorID  int64
+	PublicID uuid.UUID
+}
+
+type LockEmployeesRow struct {
+	ID       int64
+	PublicID uuid.UUID
+	FullName string
+	Username string
+	Email    *string
+	IsOwner  bool
+	IsActive bool
+}
+
+// En orden de ID: dos personas que se cambian una a la otra esperan, no se traban. NO KEY, como los equipos.
+func (q *Queries) LockEmployees(ctx context.Context, arg LockEmployeesParams) ([]LockEmployeesRow, error) {
+	rows, err := q.db.Query(ctx, lockEmployees, arg.ActorID, arg.PublicID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []LockEmployeesRow
+	for rows.Next() {
+		var i LockEmployeesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.PublicID,
+			&i.FullName,
+			&i.Username,
+			&i.Email,
+			&i.IsOwner,
+			&i.IsActive,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const lockRole = `-- name: LockRole :one
+SELECT id, is_active FROM roles WHERE public_id = $1 FOR NO KEY UPDATE
+`
+
+type LockRoleRow struct {
+	ID       int64
+	IsActive bool
+}
+
+func (q *Queries) LockRole(ctx context.Context, publicID uuid.UUID) (LockRoleRow, error) {
+	row := q.db.QueryRow(ctx, lockRole, publicID)
+	var i LockRoleRow
+	err := row.Scan(&i.ID, &i.IsActive)
+	return i, err
+}
+
+const lockRoleToAssign = `-- name: LockRoleToAssign :one
+SELECT id, is_active FROM roles WHERE public_id = $1 FOR SHARE
+`
+
+type LockRoleToAssignRow struct {
+	ID       int64
+	IsActive bool
+}
+
+// Quien lo desactiva a la vez espera y ve a la persona que lo está recibiendo.
+func (q *Queries) LockRoleToAssign(ctx context.Context, publicID uuid.UUID) (LockRoleToAssignRow, error) {
+	row := q.db.QueryRow(ctx, lockRoleToAssign, publicID)
+	var i LockRoleToAssignRow
+	err := row.Scan(&i.ID, &i.IsActive)
+	return i, err
+}
+
+const removePermissionsExcept = `-- name: RemovePermissionsExcept :exec
+DELETE FROM role_permissions
+WHERE role_id = $1 AND permission_code <> ALL ($2::text[])
+`
+
+type RemovePermissionsExceptParams struct {
+	RoleID int64
+	Kept   []string
+}
+
+func (q *Queries) RemovePermissionsExcept(ctx context.Context, arg RemovePermissionsExceptParams) error {
+	_, err := q.db.Exec(ctx, removePermissionsExcept, arg.RoleID, arg.Kept)
+	return err
 }
 
 const reservePINAttempt = `-- name: ReservePINAttempt :one
@@ -392,6 +725,24 @@ func (q *Queries) RevokeDeviceSessions(ctx context.Context, arg RevokeDeviceSess
 	return err
 }
 
+const revokeEmployeeSession = `-- name: RevokeEmployeeSession :execrows
+UPDATE sessions SET revoked_at = now()
+WHERE public_id = $1 AND employee_id = $2 AND revoked_at IS NULL AND expires_at > now()
+`
+
+type RevokeEmployeeSessionParams struct {
+	PublicID   uuid.UUID
+	EmployeeID int64
+}
+
+func (q *Queries) RevokeEmployeeSession(ctx context.Context, arg RevokeEmployeeSessionParams) (int64, error) {
+	result, err := q.db.Exec(ctx, revokeEmployeeSession, arg.PublicID, arg.EmployeeID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const revokeSession = `-- name: RevokeSession :execrows
 UPDATE sessions SET revoked_at = now()
 WHERE id = $1 AND revoked_at IS NULL
@@ -420,6 +771,36 @@ func (q *Queries) RevokeSessionsExcept(ctx context.Context, arg RevokeSessionsEx
 	return err
 }
 
+const saveJob = `-- name: SaveJob :exec
+INSERT INTO employee_branches (employee_id, branch_id, role_id) VALUES ($1, $2, $3)
+ON CONFLICT (employee_id, branch_id) DO UPDATE SET role_id = excluded.role_id
+`
+
+type SaveJobParams struct {
+	EmployeeID int64
+	BranchID   int64
+	RoleID     int64
+}
+
+func (q *Queries) SaveJob(ctx context.Context, arg SaveJobParams) error {
+	_, err := q.db.Exec(ctx, saveJob, arg.EmployeeID, arg.BranchID, arg.RoleID)
+	return err
+}
+
+const setEmployeeActive = `-- name: SetEmployeeActive :exec
+UPDATE employees SET is_active = $2 WHERE id = $1
+`
+
+type SetEmployeeActiveParams struct {
+	ID       int64
+	IsActive bool
+}
+
+func (q *Queries) SetEmployeeActive(ctx context.Context, arg SetEmployeeActiveParams) error {
+	_, err := q.db.Exec(ctx, setEmployeeActive, arg.ID, arg.IsActive)
+	return err
+}
+
 const setTemporaryPassword = `-- name: SetTemporaryPassword :one
 UPDATE employees
 SET password_hash = $1, temporary_password_expires_at = now() + make_interval(hours => $2::integer),
@@ -444,4 +825,43 @@ func (q *Queries) SetTemporaryPassword(ctx context.Context, arg SetTemporaryPass
 	var i SetTemporaryPasswordRow
 	err := row.Scan(&i.ID, &i.PublicID)
 	return i, err
+}
+
+const updateProfile = `-- name: UpdateProfile :exec
+UPDATE employees SET full_name = $1, username = $2, email = $3
+WHERE id = $4
+`
+
+type UpdateProfileParams struct {
+	FullName string
+	Username string
+	Email    *string
+	ID       int64
+}
+
+func (q *Queries) UpdateProfile(ctx context.Context, arg UpdateProfileParams) error {
+	_, err := q.db.Exec(ctx, updateProfile,
+		arg.FullName,
+		arg.Username,
+		arg.Email,
+		arg.ID,
+	)
+	return err
+}
+
+const updateRole = `-- name: UpdateRole :exec
+UPDATE roles
+SET name = coalesce($1, name), is_active = coalesce($2, is_active)
+WHERE id = $3
+`
+
+type UpdateRoleParams struct {
+	Name     *string
+	IsActive *bool
+	ID       int64
+}
+
+func (q *Queries) UpdateRole(ctx context.Context, arg UpdateRoleParams) error {
+	_, err := q.db.Exec(ctx, updateRole, arg.Name, arg.IsActive, arg.ID)
+	return err
 }

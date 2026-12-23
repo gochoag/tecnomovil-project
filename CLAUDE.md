@@ -50,9 +50,12 @@ Solo lista lo que ya existe. Quien crea una pieza compartida agrega su línea en
 | Anotar un cambio o un rechazo en la auditoría (Go) | `audit.Service.Record` |
 | Ruta que exige sesión, de la web, del POS o de los dos (Go) | `sessionGroup` y `sessionFrom` de `backend/internal/transport/httpapi/session.go`, y su fila en `TestRoutesByRole` |
 | Secreto al azar del que solo se guarda la huella (Go) | `token.New` y `token.Hash` |
+| Cambiar algo de una persona (Go) | `changeEmployee` de `backend/internal/workflows/access/employees.go`: comprueba el permiso y retiene las filas en orden |
+| Limpiar y validar un nombre corto (Go) | `text.Line` |
 | Convertir un error de negocio en respuesta (Go) | una línea en `translations` de `backend/internal/transport/httpapi/errors.go`; el handler devuelve el error tal cual |
 | Probar concurrencia contra PostgreSQL (Go) | `dbtest.Pool`, borrando lo creado. Dos casos de uso que se esperan, con `race` de `backend/internal/workflows/access/race_test.go` |
 | Clave o PIN de una persona de prueba (Go) | `dbtest.SecretHash` |
+| Puestos iniciales en una prueba, aunque la base de desarrollo los haya cambiado (Go) | `dbtest.InitialRoles` |
 | Comprobar que la base rechaza algo (Go) | un caso más en `backend/schema/schema_test.go` |
 | Dirección de la API en la web | `API_URL` de `$app/env/public`; se declara en `web/src/env.ts` |
 | Dirección de la API en el POS | `apiUrl` de `pos/lib/main.dart` |

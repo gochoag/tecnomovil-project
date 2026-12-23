@@ -37,7 +37,8 @@ func (s *Service) Devices(ctx context.Context, session identity.Session) ([]Devi
 	return s.withBranch(ctx, devices...)
 }
 
-func (s *Service) withBranch(ctx context.Context, list ...branches.Device) ([]Device, error) {
+// branchIDs relaciona el ID interno de cada sucursal con el público.
+func (s *Service) branchIDs(ctx context.Context) (map[int64]uuid.UUID, error) {
 	all, err := s.branches.List(ctx)
 	if err != nil {
 		return nil, err
@@ -45,6 +46,14 @@ func (s *Service) withBranch(ctx context.Context, list ...branches.Device) ([]De
 	publicIDs := make(map[int64]uuid.UUID, len(all))
 	for _, b := range all {
 		publicIDs[b.ID] = b.PublicID
+	}
+	return publicIDs, nil
+}
+
+func (s *Service) withBranch(ctx context.Context, list ...branches.Device) ([]Device, error) {
+	publicIDs, err := s.branchIDs(ctx)
+	if err != nil {
+		return nil, err
 	}
 	devices := make([]Device, len(list))
 	for i, d := range list {

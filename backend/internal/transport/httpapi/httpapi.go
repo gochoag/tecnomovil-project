@@ -46,6 +46,8 @@ func New(db Pinger, svc *access.Service, webOrigin string) http.Handler {
 	registerPOS(api, svc)
 	registerBranches(api, svc)
 	registerDevices(api, svc)
+	registerEmployees(api, svc)
+	registerRoles(api, svc)
 
 	huma.Get(api, "/ready", func(ctx context.Context, _ *struct{}) (*readyOutput, error) {
 		ctx, cancel := context.WithTimeout(ctx, 2*time.Second)

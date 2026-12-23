@@ -12,8 +12,8 @@ import (
 
 // AllBranches devuelve todas las sucursales, también las desactivadas.
 func (s *Service) AllBranches(ctx context.Context, session identity.Session) ([]branches.Branch, error) {
-	if err := authorize(session.Person, nil, listBranches, 0); err != nil {
-		return nil, s.deny(ctx, by(session, listBranches, "branch"), "forbidden", err)
+	if err := s.authorizeRead(ctx, session.Person, by(session, listBranches, "branch")); err != nil {
+		return nil, err
 	}
 	return s.branches.List(ctx)
 }

@@ -7,6 +7,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/gochoag/tecnomovil-project/backend/internal/modules/audit"
 	"github.com/gochoag/tecnomovil-project/backend/internal/modules/identity"
 )
 
@@ -18,12 +19,26 @@ var (
 
 // Las acciones que el programa autoriza. La que no está en la tabla permissions es solo de la dueña o el dueño.
 const (
-	createBranch    = "branch.create"
-	updateBranch    = "branch.update"
-	listBranches    = "branch.list"
-	authorizeDevice = "device.authorize"
-	moveDevice      = "device.move"
-	revokeDevice    = "device.revoke"
+	createBranch       = "branch.create"
+	updateBranch       = "branch.update"
+	listBranches       = "branch.list"
+	authorizeDevice    = "device.authorize"
+	moveDevice         = "device.move"
+	revokeDevice       = "device.revoke"
+	listEmployees      = "employee.list"
+	createEmployee     = "employee.create"
+	updateEmployee     = "employee.update"
+	deactivateEmployee = "employee.deactivate"
+	reactivateEmployee = "employee.reactivate"
+	assignEmployee     = "employee.assign"
+	unassignEmployee   = "employee.unassign"
+	resetPassword      = "password.reset"
+	listSessions       = "session.list"
+	revokeSession      = "session.revoke"
+	revokeSessions     = "session.revoke_all"
+	listRoles          = "role.list"
+	createRole         = "role.create"
+	updateRole         = "role.update"
 )
 
 // Branch es una sucursal donde trabaja la persona, con lo que puede hacer ahí.
@@ -84,6 +99,14 @@ func authorize(person identity.Person, reachable []Branch, action string, branch
 		return ErrForbidden
 	}
 	return ErrOutOfReach
+}
+
+// authorizeRead comprueba el permiso para ver algo que no es de ninguna sucursal y anota el rechazo.
+func (s *Service) authorizeRead(ctx context.Context, person identity.Person, entry audit.Entry) error {
+	if err := authorize(person, nil, entry.Action, 0); err != nil {
+		return s.deny(ctx, entry, "forbidden", err)
+	}
+	return nil
 }
 
 func worksAt(reachable []Branch, branchID int64) bool {
