@@ -7,9 +7,9 @@ import (
 	"unicode/utf8"
 )
 
-// Line quita los espacios sobrantes de un nombre. Devuelve false si queda vacío, pasa de limit caracteres o lleva
-// caracteres de control, que PostgreSQL puede rechazar.
+// Line quita los espacios sobrantes de un nombre. Devuelve false si queda vacío, pasa de limit caracteres, no es UTF-8 o
+// lleva caracteres de control: PostgreSQL puede rechazarlos.
 func Line(s string, limit int) (string, bool) {
 	s = strings.Join(strings.Fields(s), " ")
-	return s, s != "" && utf8.RuneCountInString(s) <= limit && !strings.ContainsFunc(s, unicode.IsControl)
+	return s, s != "" && utf8.ValidString(s) && utf8.RuneCountInString(s) <= limit && !strings.ContainsFunc(s, unicode.IsControl)
 }

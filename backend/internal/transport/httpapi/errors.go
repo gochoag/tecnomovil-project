@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/gochoag/tecnomovil-project/backend/internal/modules/branches"
+	"github.com/gochoag/tecnomovil-project/backend/internal/modules/catalog"
 	"github.com/gochoag/tecnomovil-project/backend/internal/modules/identity"
 	"github.com/gochoag/tecnomovil-project/backend/internal/platform/correlation"
 	"github.com/gochoag/tecnomovil-project/backend/internal/workflows/access"
@@ -62,6 +63,19 @@ var translations = []struct {
 	{identity.ErrRoleInUse, http.StatusConflict, "role_in_use"},
 	{identity.ErrRoleInactive, http.StatusConflict, "role_inactive"},
 	{identity.ErrUnknownPermission, http.StatusUnprocessableEntity, "unknown_permission"},
+	{catalog.ErrNotFound, http.StatusNotFound, "not_found"},
+	{catalog.ErrInvalidName, http.StatusUnprocessableEntity, "invalid_name"},
+	{catalog.ErrInvalidBarcode, http.StatusUnprocessableEntity, "invalid_barcode"},
+	{catalog.ErrOpenBox, http.StatusUnprocessableEntity, "invalid_open_box"},
+	{catalog.ErrCategoryTaken, http.StatusConflict, "category_name_taken"},
+	{catalog.ErrBrandTaken, http.StatusConflict, "brand_name_taken"},
+	{catalog.ErrProductTaken, http.StatusConflict, "product_name_taken"},
+	{catalog.ErrVariantTaken, http.StatusConflict, "variant_name_taken"},
+	{catalog.ErrBarcodeTaken, http.StatusConflict, "barcode_taken"},
+	{catalog.ErrCategoryInactive, http.StatusConflict, "category_inactive"},
+	{catalog.ErrBrandInactive, http.StatusConflict, "brand_inactive"},
+	{catalog.ErrTaxClassInactive, http.StatusConflict, "tax_class_inactive"},
+	{catalog.ErrVariantInUse, http.StatusConflict, "variant_in_use"},
 }
 
 // apiError es el cuerpo de toda respuesta de error.

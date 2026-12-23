@@ -23,6 +23,7 @@
 | Celulares usados | No se devuelven ni se revenden. Solo se reciben por garantía, con falla de fábrica, para enviarlos al fabricante. | El equipo sigue como vendido. El reclamo es del módulo de garantías (§5). |
 | Sin internet | Cada equipo envía lo suyo directo al servidor. Cualquiera vende lo que hay en su local, celulares incluidos, sin cupos. Efectivo sin tope: solo avisa cuánto falta por enviar. | Sin cupos por equipo. Si dos ventas consumen la última unidad, se guardan las dos y se abre una fila en `inventory_discrepancies`. |
 | Productos | Celulares nuevos, iPhone open box sin garantía y con precio por equipo, accesorios, láminas de hidrogel por cantidad y recargas de monto fijo. | `product_variants.tracking` (`unit`, `quantity`, `none`) y `condition`. Precio propio en `inventory_units`. |
+| Catálogo | Es uno para todas las sucursales. El SKU lo pone el sistema: T1, T2, T3, y no cambia. Dos productos iguales de la misma marca no se registran, aunque el anterior esté desactivado: se reactiva. Una categoría o una marca desactivada solo deja de ofrecerse; sus productos se siguen vendiendo. | Nombres únicos en `products` y `product_variants`. |
 | Pedidos | Un equipo que no hay se encarga y se paga todo por adelantado. | `special_orders`. |
 | Inventario inicial | No hay archivo que importar. Se registra desde cero y se cuenta cada local. | Movimientos `opening`. |
 | Reparaciones | La tienda no repara. | Fuera del alcance. |
@@ -164,10 +165,11 @@ erDiagram
 ```
 
 - **Precio vigente**: primero la oferta y después el precio normal; en cada caso, el de la sucursal gana al general y el más reciente gana al anterior. Un precio no se edita, se agrega otro: así una venta sin internet se comprueba contra el precio que tenía.
-- **La base protege**: SKU y código de barras únicos, un open box siempre con IMEI y sin garantía, una oferta siempre con fecha de fin.
+- **La base protege**: SKU y código de barras únicos, un producto por nombre y marca, una presentación por nombre y condición dentro de su producto, un open box siempre con IMEI y sin garantía, una oferta siempre con fecha de fin.
+- **Presentación**: «128 GB azul» nueva y open box son dos, y conviven. El nombre queda vacío cuando el producto tiene una sola. Cómo se cuenta (`tracking`) se corrige mientras no tenga existencias ni ventas: después lo impiden sus claves foráneas.
 - **Combo**: cada producto sale de su inventario, y el precio se reparte entre sus líneas en proporción al precio normal. Los centavos que sobran van a las líneas con mayor resto.
 - **IVA por línea**: el total de la línea se divide para 1 más la tarifa y se redondea al centavo; el IVA es la diferencia. Tres micas de USD 5 son 13,04 más 1,96. La factura electrónica del SRI lleva la base y el IVA de cada línea con dos decimales ([ficha técnica 2.30](https://www.sri.gob.ec/o/sri-portlet-biblioteca-alfresco-internet/descargar/786e17b8-3f77-47a8-b0e6-5968dcfaa10d/FICHA%20TE%CC%81CNICA%20COMPROBANTES%20ELECTRO%CC%81NICOS%20ESQUEMA%20OFFLINE%20Versio%CC%81n%202.30.pdf), §8.17 y anexo 3). La ficha no dice cuánta diferencia tolera entre la suma de líneas y el total: se comprueba en su ambiente de pruebas al hacer A03.
-- **Índices**: `products_published_idx` (catálogo público por categoría), `variant_prices_start_key` (precio vigente de una variante) y los únicos de `sku` y `barcode` (escaneo).
+- **Índices**: `products_published_idx` (catálogo público por categoría), `variant_prices_start_key` (precio vigente de una variante), los únicos de `sku` y `barcode` (escaneo), `products_name_uidx` y `product_variants_name_uidx` (repetidos; el segundo también sirve para listar las presentaciones de un producto).
 
 ### 3.3 Clientes
 

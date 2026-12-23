@@ -39,6 +39,8 @@ const (
 	listRoles          = "role.list"
 	createRole         = "role.create"
 	updateRole         = "role.update"
+	// EditCatalog: registrar y corregir categorías, marcas, productos y presentaciones.
+	EditCatalog = "catalog.edit"
 )
 
 // Branch es una sucursal donde trabaja la persona, con lo que puede hacer ahí.
@@ -84,18 +86,22 @@ func (s *Service) Branches(ctx context.Context, person identity.Person) ([]Branc
 	return reachable, nil
 }
 
+// anyBranch no es el 0 para que un identificador olvidado no dé permiso.
+const anyBranch = -1
+
 // authorize es el único lugar que decide si una persona puede hacer algo en una sucursal: ErrForbidden si trabaja ahí
-// sin ese permiso y ErrOutOfReach si no trabaja ahí. branchID 0 es una acción que no es de ninguna sucursal.
+// sin ese permiso y ErrOutOfReach si no trabaja ahí. branchID 0 es una acción que no es de ninguna sucursal, solo de la
+// dueña o el dueño; con anyBranch basta tener el permiso en una.
 func authorize(person identity.Person, reachable []Branch, action string, branchID int64) error {
 	if person.IsOwner {
 		return nil
 	}
 	for _, b := range reachable {
-		if b.id == branchID && slices.Contains(b.Permissions, action) {
+		if (branchID == anyBranch || b.id == branchID) && slices.Contains(b.Permissions, action) {
 			return nil
 		}
 	}
-	if branchID == 0 || worksAt(reachable, branchID) {
+	if branchID <= 0 || worksAt(reachable, branchID) {
 		return ErrForbidden
 	}
 	return ErrOutOfReach

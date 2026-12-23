@@ -5,109 +5,24 @@ import (
 	"errors"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/gochoag/tecnomovil-project/backend/internal/modules/audit"
 	"github.com/gochoag/tecnomovil-project/backend/internal/modules/branches"
 	"github.com/gochoag/tecnomovil-project/backend/internal/modules/identity"
 	"github.com/gochoag/tecnomovil-project/backend/internal/platform/dbtest"
 	"github.com/gochoag/tecnomovil-project/backend/internal/platform/token"
 )
 
-// raceDB confirma de verdad, sin escribir el historial: el rol de la API no podría borrarlo al terminar la prueba.
-// beforeCommit corre en lugar de la auditoría, el último paso de cada caso de uso, con sus filas todavía retenidas.
-type raceDB struct {
-	pool         *pgxpool.Pool
-	beforeCommit func(pid uint32)
-}
-
-func (db raceDB) Begin(ctx context.Context) (pgx.Tx, error) {
-	tx, err := db.pool.Begin(ctx)
-	return raceTx{tx, db.beforeCommit}, err
-}
-
-type raceTx struct {
-	pgx.Tx
-	beforeCommit func(pid uint32)
-}
-
-func (tx raceTx) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
-	if !strings.Contains(sql, "INSERT INTO audit_log") {
-		return tx.Tx.Exec(ctx, sql, args...)
-	}
-	if tx.Tx == nil {
-		return pgconn.CommandTag{}, nil
-	}
-	if tx.beforeCommit != nil {
-		tx.beforeCommit(tx.Conn().PgConn().PID())
-	}
-	// Sus claves foráneas retienen estas filas: sin esto, un interbloqueo con la auditoría no se vería.
-	for i, table := range []string{"employees", "devices", "branches"} {
-		if _, err := tx.Tx.Exec(ctx, "SELECT FROM "+table+" WHERE id = $1 FOR KEY SHARE", args[i]); err != nil {
-			return pgconn.CommandTag{}, err
-		}
-	}
-	return pgconn.CommandTag{}, nil
-}
-
-func raceService(pool *pgxpool.Pool, beforeCommit func(pid uint32)) *Service {
-	return &Service{
-		db: raceDB{pool, beforeCommit}, identity: identity.New(pool), branches: branches.New(pool),
-		// Los rechazos se anotan fuera de la transacción.
-		audit: audit.New(nil).Bind(raceTx{}),
-	}
-}
-
-// waitBlocked espera a que otra conexión se quede esperando a la de pid.
-func waitBlocked(t *testing.T, pool *pgxpool.Pool, pid uint32) {
-	t.Helper()
-	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(5 * time.Millisecond) {
-		var waiting bool
-		if err := pool.QueryRow(t.Context(), "SELECT EXISTS (SELECT FROM pg_stat_activity WHERE $1::integer = ANY (pg_blocking_pids(pid)))", int32(pid)).Scan(&waiting); err != nil {
-			t.Error(err)
-			return
-		}
-		if waiting {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Error("la segunda operación no esperó a la primera")
-			return
-		}
-	}
-}
+// raceService confirma de verdad, sin escribir el historial.
+func raceService(db pgx.Tx) *Service { return New(nil).Bind(db) }
 
 // race ejecuta first y, justo antes de que confirme, lanza second y comprueba que se queda esperándolo.
 func race(t *testing.T, pool *pgxpool.Pool, first, second func(*Service) error) (error, error) {
 	t.Helper()
-	done := make(chan error, 1)
-	launched := false
-	firstErr := first(raceService(pool, func(pid uint32) {
-		launched = true
-		go func() { done <- second(raceService(pool, nil)) }()
-		waitBlocked(t, pool, pid)
-	}))
-	if !launched {
-		t.Fatalf("la primera operación no llegó a confirmar: %v", firstErr)
-	}
-	return firstErr, result(t, done)
-}
-
-// result espera a la segunda operación. Con límite: si se agota el de go test, no se borra lo creado.
-func result(t *testing.T, done <-chan error) error {
-	t.Helper()
-	select {
-	case err := <-done:
-		return err
-	case <-time.After(10 * time.Second):
-		t.Fatal("la segunda operación no terminó")
-		return nil
-	}
+	return dbtest.Race(t, pool, func(db pgx.Tx) error { return first(raceService(db)) }, func(db pgx.Tx) error { return second(raceService(db)) })
 }
 
 func TestRaces(t *testing.T) {
@@ -185,7 +100,7 @@ func TestRaces(t *testing.T) {
 	// openSession es la de Ana en el equipo.
 	openSession := func() identity.Session {
 		t.Helper()
-		s := raceService(pool, nil)
+		s := raceService(dbtest.Committed(pool, nil))
 		if err := signIn(&one)(s); err != nil {
 			t.Fatal(err)
 		}
@@ -212,7 +127,7 @@ func TestRaces(t *testing.T) {
 	})
 	t.Run("cambiar de persona mientras lo bloquean se rechaza", func(t *testing.T) {
 		reset(branches.DeviceActive)
-		if err := signIn(&one)(raceService(pool, nil)); err != nil {
+		if err := signIn(&one)(raceService(dbtest.Committed(pool, nil))); err != nil {
 			t.Fatal(err)
 		}
 		revokeErr, switchErr := race(t, pool, revoke, func(s *Service) error {
@@ -242,7 +157,7 @@ func TestRaces(t *testing.T) {
 	t.Run("ingresar dos veces a la vez deja una sesión", func(t *testing.T) {
 		reset(branches.DeviceActive)
 		firstErr, secondErr := race(t, pool, signIn(&one), signIn(&two))
-		_, sessionErr := raceService(pool, nil).POSSession(t.Context(), two.Token)
+		_, sessionErr := raceService(dbtest.Committed(pool, nil)).POSSession(t.Context(), two.Token)
 		if firstErr != nil || secondErr != nil || sessionErr != nil || openSessions() != 1 {
 			t.Errorf("ingresos: %v y %v, sesión de la segunda: %v, %d abiertas", firstErr, secondErr, sessionErr, openSessions())
 		}
@@ -352,15 +267,15 @@ func TestRaces(t *testing.T) {
 			t.Fatal(err)
 		}
 		done := make(chan error, 1)
-		go func() { done <- do(raceService(pool, nil)) }()
-		waitBlocked(t, pool, tx.Conn().PgConn().PID())
+		go func() { done <- do(raceService(dbtest.Committed(pool, nil))) }()
+		dbtest.WaitBlocked(t, pool, tx.Conn().PgConn().PID())
 		if _, err := pool.Exec(t.Context(), "SELECT FROM "+next.table+" WHERE public_id = $1 FOR UPDATE NOWAIT", next.id); err != nil {
 			t.Errorf("espera por %s con %s ya retenida: %v", held.table, next.table, err)
 		}
 		if err := tx.Rollback(t.Context()); err != nil {
 			t.Fatal(err)
 		}
-		return result(t, done)
+		return dbtest.Result(t, done)
 	}
 
 	for _, tt := range []struct{ first, second string }{{rosa, pedro}, {pedro, rosa}} {
@@ -440,7 +355,7 @@ func TestRaces(t *testing.T) {
 			}
 		}
 		firstErr, secondErr := race(t, pool, reactivate(rosa, &password), reactivate(pedro, &other))
-		_, signInErr := raceService(pool, nil).SignIn(t.Context(), ana, password)
+		_, signInErr := raceService(dbtest.Committed(pool, nil)).SignIn(t.Context(), ana, password)
 		if firstErr != nil || !errors.Is(secondErr, identity.ErrEmployeeStatus) || signInErr != nil {
 			t.Errorf("reactivar: %v y %v, ingresar con la primera: %v", firstErr, secondErr, signInErr)
 		}

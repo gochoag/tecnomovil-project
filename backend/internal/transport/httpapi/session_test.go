@@ -15,6 +15,7 @@ import (
 
 	"github.com/gochoag/tecnomovil-project/backend/internal/platform/dbtest"
 	"github.com/gochoag/tecnomovil-project/backend/internal/workflows/access"
+	"github.com/gochoag/tecnomovil-project/backend/internal/workflows/products"
 )
 
 const (
@@ -39,7 +40,7 @@ func newServer(t *testing.T) server {
 	t.Helper()
 	tx := dbtest.Begin(t)
 	dbtest.InitialRoles(t, tx)
-	s := server{New(nil, access.New(nil).Bind(tx), webOrigin), t, tx}
+	s := server{New(nil, access.New(nil).Bind(tx), products.New(nil).Bind(tx), webOrigin), t, tx}
 	s.exec("INSERT INTO branches (name) VALUES ('Http Centro'), ('Http Norte')")
 	for _, person := range people {
 		s.exec(`INSERT INTO employees (full_name, username, password_hash, is_owner, temporary_password_expires_at)
@@ -259,7 +260,7 @@ func TestSessionCookie(t *testing.T) {
 	}
 
 	// En desarrollo la web va por http y Safari descarta una cookie Secure.
-	s.Handler = New(nil, access.New(nil).Bind(s.tx), "http://localhost:5173")
+	s.Handler = New(nil, access.New(nil).Bind(s.tx), nil, "http://localhost:5173")
 	req := httptest.NewRequest("POST", "/session", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	if cookie := s.do(req).Result().Cookies()[0]; cookie.Secure || !cookie.HttpOnly {

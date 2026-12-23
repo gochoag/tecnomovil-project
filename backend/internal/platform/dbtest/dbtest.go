@@ -64,7 +64,7 @@ func InitialRoles(t *testing.T, tx pgx.Tx) {
 	for _, sql := range []string{
 		"UPDATE roles SET is_active = true WHERE code IN ('cashier', 'seller')",
 		"DELETE FROM role_permissions WHERE role_id IN (SELECT id FROM roles WHERE code IN ('cashier', 'seller'))",
-		"INSERT INTO role_permissions (role_id, permission_code) SELECT id, 'device.revoke' FROM roles WHERE code = 'cashier'",
+		"INSERT INTO role_permissions (role_id, permission_code) SELECT id, unnest(ARRAY['device.revoke', 'catalog.edit']) FROM roles WHERE code = 'cashier'",
 	} {
 		if _, err := tx.Exec(t.Context(), sql); err != nil {
 			t.Fatal(err)
