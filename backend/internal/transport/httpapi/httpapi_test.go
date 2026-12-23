@@ -137,8 +137,12 @@ func TestContractSecurity(t *testing.T) {
 		slices.Sort(ids)
 	}
 	want := map[string][]string{
-		"":              {"enroll-device", "get-ready", "sign-in", "sign-in-pos", "switch-person"},
-		"session":       {"authorize-device", "create-branch", "list-branches", "list-devices", "move-device", "revoke-device", "update-branch"},
+		"": {"enroll-device", "get-ready", "sign-in", "sign-in-pos", "switch-person"},
+		"session": {
+			"assign-employee", "authorize-device", "close-employee-session", "close-employee-sessions", "create-branch", "create-employee", "create-role",
+			"deactivate-employee", "list-branches", "list-devices", "list-employee-sessions", "list-employees", "list-roles", "move-device",
+			"reactivate-employee", "reset-employee-password", "revoke-device", "unassign-employee", "update-branch", "update-employee", "update-role",
+		},
 		"pos":           {"move-own-device"},
 		"session o pos": {"change-password", "change-pin", "get-session", "sign-out"},
 	}

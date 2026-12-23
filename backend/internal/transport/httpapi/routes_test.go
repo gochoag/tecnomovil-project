@@ -32,17 +32,29 @@ func newShop(t *testing.T) server {
 		s.exec("INSERT INTO devices (branch_id, code, name, platform, status, credential_hash) SELECT id, $2, 'Equipo ' || $2, $3, $4, $5 FROM branches WHERE name = $1",
 			d.branch, d.code, d.platform, d.status, token.Hash(d.code))
 	}
+	s.exec("INSERT INTO roles (name) VALUES ('Http Libre')")
 	return s
 }
 
 // expand pone en una ruta o en un cuerpo los identificadores reales.
 func (s server) expand(text string) string {
+	replace := func(name, from string, args ...any) {
+		if strings.Contains(text, "{"+name+"}") {
+			text = strings.ReplaceAll(text, "{"+name+"}", s.publicID(from, args...).String())
+		}
+	}
 	for _, name := range []string{"Centro", "Norte"} {
-		text = strings.ReplaceAll(text, "{"+name+"}", s.publicID("branches WHERE name = $1", "Http "+name).String())
+		replace(name, "branches WHERE name = $1", "Http "+name)
 	}
 	for _, code := range []string{"ZZH1", "ZZH2", "ZZH3", "ZZH4", "ZZH5"} {
-		text = strings.ReplaceAll(text, "{"+code+"}", s.publicID("devices WHERE code = $1", code).String())
+		replace(code, "devices WHERE code = $1", code)
 	}
+	for _, person := range people {
+		replace(person, "employees WHERE username = $1", username(person))
+		replace("sesión de "+person, "sessions WHERE employee_id = (SELECT id FROM employees WHERE username = $1) ORDER BY id LIMIT 1", username(person))
+	}
+	replace("puesto de cajero", "roles WHERE code = 'cashier'")
+	replace("puesto libre", "roles WHERE name = 'Http Libre'")
 	return strings.ReplaceAll(text, "{nada}", uuid.NewString())
 }
 
@@ -70,6 +82,9 @@ const (
 	temporary = "403 password_change_required"
 )
 
+// onlyOwner es lo que se espera de una ruta que solo usa la dueña o el dueño.
+func onlyOwner(want string) [4]string { return [4]string{want, forbidden, forbidden, forbidden} }
+
 // Cada puesto contra cada ruta de administración, con objetos de su sucursal, de otra y que no existen.
 func TestRoutesByRole(t *testing.T) {
 	routes := []struct {
@@ -94,6 +109,39 @@ func TestRoutesByRole(t *testing.T) {
 		{"revoke-device", "POST", "/devices/{ZZH1}/revocation", "", [4]string{"204", "204", forbidden, hidden}},
 		{"revoke-device", "POST", "/devices/{ZZH4}/revocation", "", [4]string{"204", hidden, hidden, hidden}},
 		{"revoke-device", "POST", "/devices/{nada}/revocation", "", [4]string{hidden, hidden, hidden, hidden}},
+		// Personas y puestos: a los demás ni se les dice si lo que piden existe.
+		{"list-employees", "GET", "/employees", "", onlyOwner("200")},
+		{"create-employee", "POST", "/employees", `{"full_name":"Eva","username":"http.eva"}`, onlyOwner("201")},
+		{"create-employee", "POST", "/employees", `{"full_name":"Eva","username":"http.cajero"}`, onlyOwner("409 username_taken")},
+		{"update-employee", "PATCH", "/employees/{empleado}", `{"full_name":"Luis"}`, onlyOwner("204")},
+		{"update-employee", "PATCH", "/employees/{nada}", `{"full_name":"Luis"}`, onlyOwner(hidden)},
+		{"deactivate-employee", "POST", "/employees/{empleado}/deactivation", "", onlyOwner("204")},
+		{"deactivate-employee", "POST", "/employees/{dueña}/deactivation", "", onlyOwner("409 own_account")},
+		{"deactivate-employee", "POST", "/employees/{nada}/deactivation", "", onlyOwner(hidden)},
+		{"reactivate-employee", "POST", "/employees/{empleado}/reactivation", "", onlyOwner("409 employee_status_conflict")},
+		{"reactivate-employee", "POST", "/employees/{nada}/reactivation", "", onlyOwner(hidden)},
+		{"reset-employee-password", "POST", "/employees/{empleado}/temporary-password", "", onlyOwner("200")},
+		{"reset-employee-password", "POST", "/employees/{dueña}/temporary-password", "", onlyOwner("409 own_account")},
+		{"reset-employee-password", "POST", "/employees/{nada}/temporary-password", "", onlyOwner(hidden)},
+		{"assign-employee", "PUT", "/employees/{empleado}/branches/{Norte}", `{"role_id":"{puesto de cajero}"}`, onlyOwner("204")},
+		{"assign-employee", "PUT", "/employees/{dueña}/branches/{Norte}", `{"role_id":"{puesto de cajero}"}`, onlyOwner("409 owner_without_role")},
+		{"assign-employee", "PUT", "/employees/{nada}/branches/{Norte}", `{"role_id":"{puesto de cajero}"}`, onlyOwner(hidden)},
+		{"assign-employee", "PUT", "/employees/{empleado}/branches/{nada}", `{"role_id":"{puesto de cajero}"}`, onlyOwner(hidden)},
+		{"assign-employee", "PUT", "/employees/{empleado}/branches/{Norte}", `{"role_id":"{nada}"}`, onlyOwner(hidden)},
+		{"unassign-employee", "DELETE", "/employees/{empleado}/branches/{Centro}", "", onlyOwner("204")},
+		{"unassign-employee", "DELETE", "/employees/{empleado}/branches/{Norte}", "", onlyOwner(hidden)},
+		{"list-employee-sessions", "GET", "/employees/{empleado}/sessions", "", onlyOwner("200")},
+		{"list-employee-sessions", "GET", "/employees/{nada}/sessions", "", onlyOwner(hidden)},
+		{"close-employee-session", "DELETE", "/employees/{empleado}/sessions/{sesión de empleado}", "", onlyOwner("204")},
+		{"close-employee-session", "DELETE", "/employees/{empleado}/sessions/{sesión de cajero}", "", onlyOwner(hidden)},
+		{"close-employee-sessions", "DELETE", "/employees/{empleado}/sessions", "", onlyOwner("204")},
+		{"close-employee-sessions", "DELETE", "/employees/{nada}/sessions", "", onlyOwner(hidden)},
+		{"list-roles", "GET", "/roles", "", onlyOwner("200")},
+		{"create-role", "POST", "/roles", `{"name":"Http Técnico","permissions":["device.revoke"]}`, onlyOwner("201")},
+		{"update-role", "PATCH", "/roles/{puesto libre}", `{"is_active":false}`, onlyOwner("200")},
+		{"update-role", "PATCH", "/roles/{puesto de cajero}", `{"is_active":false}`, onlyOwner("409 role_in_use")},
+		{"update-role", "PATCH", "/roles/{puesto de cajero}", `{"permissions":[]}`, onlyOwner("200")},
+		{"update-role", "PATCH", "/roles/{nada}", `{"permissions":[]}`, onlyOwner(hidden)},
 	}
 	s := newShop(t)
 	tokens := map[string]string{}
@@ -115,6 +163,10 @@ func TestRoutesByRole(t *testing.T) {
 			s.attempt(func() { check(person, route.want[i], s.call(route.method, path, tokens[person], body)) })
 		}
 		check("clave temporal", temporary, s.call(route.method, path, tokens["clave temporal"], body))
+		s.attempt(func() {
+			s.exec("UPDATE employees SET temporary_password_expires_at = now() + interval '1 hour' WHERE username = $1", username("dueña"))
+			check("la dueña con clave temporal", temporary, s.call(route.method, path, tokens["dueña"], body))
+		})
 		check("nadie", "401 session_required", s.call(route.method, path, "", body))
 		// En el POS basta un PIN de 4 números: ni la dueña administra desde ahí.
 		check("la dueña desde el POS", "401 session_required", s.callPOS(route.method, path, onPOS, body))

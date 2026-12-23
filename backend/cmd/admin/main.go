@@ -92,7 +92,7 @@ func isCorrectable(err error) bool {
 }
 
 func (c console) askOwner(ctx context.Context, svc *access.Service) error {
-	var owner identity.Owner
+	var owner identity.Profile
 	for _, field := range []struct {
 		label string
 		value *string

@@ -632,6 +632,7 @@ func TestDevicesBy(t *testing.T) {
 	s.device("ZZA3", "Centro", "android", "revoked")
 	s.device("ZZA4", "Norte", "windows", "active")
 	s.device("ZZA5", "Cerrada", "windows", "active")
+	in := map[string]string{"ZZA1": "Centro", "ZZA2": "Centro", "ZZA3": "Centro", "ZZA4": "Norte", "ZZA5": "Cerrada"}
 	for person, want := range map[string][]string{
 		"rosa": {"ZZA1", "ZZA2", "ZZA3", "ZZA4", "ZZA5"},
 		"ana":  {"ZZA1", "ZZA2", "ZZA3"},
@@ -650,8 +651,8 @@ func TestDevicesBy(t *testing.T) {
 			if strings.HasPrefix(d.Code, "ZZA") || person != "rosa" {
 				got = append(got, d.Code)
 			}
-			if d.Code == "ZZA4" && d.BranchPublicID != s.branch("Norte") {
-				t.Errorf("%s ve ZZA4 en la sucursal %s", person, d.BranchPublicID)
+			if branch, ok := in[d.Code]; ok && d.BranchPublicID != s.branch(branch) {
+				t.Errorf("%s ve %s en la sucursal %s, está en %s", person, d.Code, d.BranchPublicID, branch)
 			}
 		}
 		if !slices.Equal(got, want) {

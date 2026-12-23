@@ -36,7 +36,7 @@ func TestCreateOwner(t *testing.T) {
 	const password = "la-clave-de-rosa"
 	tx := dbtest.Begin(t)
 	svc := access.New(nil).Bind(tx)
-	if err := svc.CreateOwner(t.Context(), identity.Owner{FullName: "Eva", Username: "admin.eva", Email: "admin.eva@tienda.example"}, password); err != nil {
+	if err := svc.CreateOwner(t.Context(), identity.Profile{FullName: "Eva", Username: "admin.eva", Email: "admin.eva@tienda.example"}, password); err != nil {
 		t.Fatal(err)
 	}
 
@@ -101,7 +101,7 @@ func TestCreateOwnerInterrupted(t *testing.T) {
 
 func TestResetPassword(t *testing.T) {
 	svc := access.New(nil).Bind(dbtest.Begin(t))
-	if err := svc.CreateOwner(t.Context(), identity.Owner{FullName: "Rosa", Username: "admin.rosa"}, "la-clave-de-rosa"); err != nil {
+	if err := svc.CreateOwner(t.Context(), identity.Profile{FullName: "Rosa", Username: "admin.rosa"}, "la-clave-de-rosa"); err != nil {
 		t.Fatal(err)
 	}
 	out, err := session(t, svc, "", nil, "reset-password", "admin.rosa")

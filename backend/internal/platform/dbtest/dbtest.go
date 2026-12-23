@@ -22,7 +22,13 @@ func SecretHash(secret string) string {
 
 // Uno por paquete: en Windows, conectar con el PostgreSQL de Docker tarda un segundo.
 var shared = sync.OnceValues(func() (*pgxpool.Pool, error) {
-	return pgxpool.New(context.Background(), os.Getenv("DATABASE_URL"))
+	cfg, err := pgxpool.ParseConfig(os.Getenv("DATABASE_URL"))
+	if err != nil {
+		return nil, err
+	}
+	// Una operación que se espera a sí misma falla, en lugar de agotar el tiempo de go test sin borrar lo creado.
+	cfg.ConnConfig.RuntimeParams["lock_timeout"] = "5s"
+	return pgxpool.NewWithConfig(context.Background(), cfg)
 })
 
 // Pool da varias conexiones con el rol de la API, para probar concurrencia. No revierte nada: quien lo usa
@@ -49,4 +55,19 @@ func Begin(t *testing.T) pgx.Tx {
 	// El contexto de la prueba ya está cancelado cuando corre Cleanup.
 	t.Cleanup(func() { tx.Rollback(context.Background()) })
 	return tx
+}
+
+// InitialRoles deja en la transacción los puestos iniciales como nacen: en la base de desarrollo, quien prueba la
+// aplicación pudo cambiarlos.
+func InitialRoles(t *testing.T, tx pgx.Tx) {
+	t.Helper()
+	for _, sql := range []string{
+		"UPDATE roles SET is_active = true WHERE code IN ('cashier', 'seller')",
+		"DELETE FROM role_permissions WHERE role_id IN (SELECT id FROM roles WHERE code IN ('cashier', 'seller'))",
+		"INSERT INTO role_permissions (role_id, permission_code) SELECT id, 'device.revoke' FROM roles WHERE code = 'cashier'",
+	} {
+		if _, err := tx.Exec(t.Context(), sql); err != nil {
+			t.Fatal(err)
+		}
+	}
 }

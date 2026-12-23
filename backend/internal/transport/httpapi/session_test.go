@@ -38,6 +38,7 @@ type server struct {
 func newServer(t *testing.T) server {
 	t.Helper()
 	tx := dbtest.Begin(t)
+	dbtest.InitialRoles(t, tx)
 	s := server{New(nil, access.New(nil).Bind(tx), webOrigin), t, tx}
 	s.exec("INSERT INTO branches (name) VALUES ('Http Centro'), ('Http Norte')")
 	for _, person := range people {

@@ -7,14 +7,13 @@ import (
 	"net/mail"
 	"regexp"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/gochoag/tecnomovil-project/backend/internal/modules/identity/internal/store"
+	"github.com/gochoag/tecnomovil-project/backend/internal/shared/text"
 )
 
 var (
@@ -24,6 +23,7 @@ var (
 	ErrUsernameTaken    = errors.New("ese usuario ya existe")
 	ErrEmailTaken       = errors.New("ese correo ya lo usa otra persona")
 	ErrEmployeeNotFound = errors.New("no hay una persona activa con ese usuario")
+	ErrNotFound         = errors.New("no hay una persona, un puesto o una sesión con ese identificador")
 )
 
 // La misma regla que employees_username_check.
@@ -51,57 +51,34 @@ type Person struct {
 	IsOwner          bool
 }
 
-// Owner son los datos de una dueña o un dueño. Email es opcional.
-type Owner struct {
-	FullName, Username, Email string
+// Profile son los datos de una persona. Email es opcional.
+type Profile struct {
+	FullName string `json:"full_name"`
+	Username string `json:"username"`
+	Email    string `json:"email,omitempty"`
 }
 
 // Normalize quita espacios sobrantes, pasa el usuario a minúsculas y valida los datos.
-func (o Owner) Normalize() (Owner, error) {
-	o.FullName = strings.Join(strings.Fields(o.FullName), " ")
-	o.Username = normalizeUsername(o.Username)
-	o.Email = strings.TrimSpace(o.Email)
-	if n := utf8.RuneCountInString(o.FullName); n == 0 || n > 120 {
-		return o, ErrInvalidName
+func (p Profile) Normalize() (Profile, error) {
+	var ok bool
+	if p.FullName, ok = text.Line(p.FullName, 120); !ok {
+		return p, ErrInvalidName
 	}
-	if !usernameRe.MatchString(o.Username) {
-		return o, ErrInvalidUsername
+	p.Username = normalizeUsername(p.Username)
+	if !usernameRe.MatchString(p.Username) {
+		return p, ErrInvalidUsername
 	}
-	if o.Email != "" {
-		if address, err := mail.ParseAddress(o.Email); err != nil || address.Address != o.Email {
-			return o, ErrInvalidEmail
+	p.Email = strings.TrimSpace(p.Email)
+	if p.Email != "" {
+		if address, err := mail.ParseAddress(p.Email); err != nil || address.Address != p.Email || len(p.Email) > 254 {
+			return p, ErrInvalidEmail
 		}
 	}
-	return o, nil
+	return p, nil
 }
 
 func normalizeUsername(username string) string {
 	return strings.ToLower(strings.TrimSpace(username))
-}
-
-// CreateOwner registra a una dueña o un dueño y devuelve su identificador público.
-func (s *Service) CreateOwner(ctx context.Context, o Owner, password Hash) (uuid.UUID, error) {
-	o, err := o.Normalize()
-	if err != nil {
-		return uuid.Nil, err
-	}
-	var email *string
-	if o.Email != "" {
-		email = &o.Email
-	}
-	row, err := s.queries.InsertOwner(ctx, store.InsertOwnerParams{
-		FullName: o.FullName, Username: o.Username, Email: email, PasswordHash: string(password),
-	})
-	var pgErr *pgconn.PgError
-	if errors.As(err, &pgErr) {
-		switch pgErr.ConstraintName {
-		case "employees_username_key":
-			return uuid.Nil, ErrUsernameTaken
-		case "employees_email_uidx":
-			return uuid.Nil, ErrEmailTaken
-		}
-	}
-	return row.PublicID, err
 }
 
 // Assignment es el puesto de una persona en una sucursal, con los permisos que le da.

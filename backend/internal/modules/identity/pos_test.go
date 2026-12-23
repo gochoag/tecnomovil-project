@@ -241,6 +241,7 @@ func TestStalePINAttempt(t *testing.T) {
 
 func TestAssignmentPermissions(t *testing.T) {
 	f := setup(t)
+	dbtest.InitialRoles(t, f.tx)
 	f.exec("INSERT INTO employee_branches (employee_id, branch_id, role_id) SELECT $1, b.id, r.id FROM branches b, roles r WHERE b.name = 'Prueba Identidad' AND r.code = 'cashier'", f.ana)
 	permissions := func() []string {
 		t.Helper()

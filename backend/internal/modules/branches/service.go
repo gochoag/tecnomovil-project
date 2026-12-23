@@ -4,9 +4,6 @@ package branches
 import (
 	"context"
 	"errors"
-	"strings"
-	"unicode"
-	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -14,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/gochoag/tecnomovil-project/backend/internal/modules/branches/internal/store"
+	"github.com/gochoag/tecnomovil-project/backend/internal/shared/text"
 )
 
 var (
@@ -95,8 +93,8 @@ func (s *Service) Update(ctx context.Context, id int64, c Change) (Branch, error
 
 // NormalizeName quita los espacios sobrantes del nombre de una sucursal o de un equipo y lo valida.
 func NormalizeName(name string) (string, error) {
-	name = strings.Join(strings.Fields(name), " ")
-	if n := utf8.RuneCountInString(name); n == 0 || n > 60 || strings.ContainsFunc(name, unicode.IsControl) {
+	name, ok := text.Line(name, 60)
+	if !ok {
 		return "", ErrInvalidName
 	}
 	return name, nil
